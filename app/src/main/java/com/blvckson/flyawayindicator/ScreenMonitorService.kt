@@ -292,18 +292,6 @@ class ScreenMonitorService : Service() {
             val smoothedScoreCheck = indicatorPreScore >= 0.25
             val corroborationCheck = evidenceCount >= 2 && pairedEvidence
 
-            val lateFlightRegion = planePresent &&
-                (state.planeX >= w * 0.78f || state.planeY <= h * 0.20f)
-            // Short rounds can end before the plane reaches the late-flight region;
-            // allow a sharper multi-signal surge as the alternative context path.
-            val strongShortRoundSignal = indicatorFrames >= 4 &&
-                indicatorTrend >= 0.78 &&
-                candidate >= max(0.34, indicatorBaselineScore + 0.10) &&
-                evidenceCount >= 3 && pairedEvidence
-            val contextPathCheck =
-                (lateFlightRegion && (lastMove >= 0.075 || central >= 0.12)) ||
-                    strongShortRoundSignal
-
             val detectedChecks =
                 (if (trendCheck) 1 else 0) +
                 (if (baselineRiseCheck) 1 else 0) +
@@ -311,10 +299,11 @@ class ScreenMonitorService : Service() {
                 (if (smoothedScoreCheck) 1 else 0) +
                 (if (corroborationCheck) 1 else 0)
 
-            // When four of the five live-evidence checks are present, build the
-            // persistence check. If all five live-evidence checks are present,
-            // the 5-of-6 rule can trigger without waiting for the persistence vote.
-            if (contextPathCheck && detectedChecks >= 4) {
+            // Four of the five live-evidence checks build the sixth (persistence)
+            // check. Five live-evidence checks trigger red immediately. This makes
+            // the six named checks the complete warning vote; no extra position or
+            // short-round context gate is applied after the round is already live.
+            if (detectedChecks >= 4) {
                 indicatorRoundHadActivity = true
                 indicatorPreHold = (indicatorPreHold + 1).coerceAtMost(7)
             } else {
@@ -323,7 +312,7 @@ class ScreenMonitorService : Service() {
 
             val sustainedCheck = indicatorPreHold >= 3
             val totalWarningChecks = detectedChecks + (if (sustainedCheck) 1 else 0)
-            if (contextPathCheck && totalWarningChecks >= 5) {
+            if (totalWarningChecks >= 5) {
                 indicatorPreDetected = true
             }
 

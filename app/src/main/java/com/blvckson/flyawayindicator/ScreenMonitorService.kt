@@ -499,32 +499,128 @@ class ScreenMonitorService : Service() {
             }
             val independentSignals=PreFlyTiming.evidenceCount(signals)
             debugIndependentSignals=independentSignals
-            val preEvidence=!roundResumed && baselineReady && PreFlyTiming.isEvidence(
-                signals=signals,
-                candidate=candidate,
-                smoothedScore=indicatorPreScore,
-                baselineScore=indicatorBaselineScore,
-                baselineSampleCount=baselineSampleCount,
-                roundFrameCount=indicatorFrames,
-                flightProgress=indicatorFlightProgress,
-                roundElapsedMs=roundElapsedMs
-            )
-            debugEvidence=preEvidence
+
+            // Keep the established short/medium/long readiness safeguards. The
+            // six warning checks below are evaluated only after a real round has
+            // enough opening samples and measured aircraft travel.
             val isLongRound=roundElapsedMs>=PreFlyTiming.LONG_ROUND_THRESHOLD_MS
+            val fastShortPathReady = !isLongRound &&
+                baselineSampleCount in 2..4 &&
+                indicatorFrames >= 5 &&
+                indicatorFlightProgress >= 0.08
+            val normalPathReady = !isLongRound &&
+                baselineReady &&
+                baselineSampleCount >= 3 &&
+                indicatorFrames >= 8 &&
+                indicatorFlightProgress >= 0.18
+            val longPathReady = isLongRound &&
+                baselineReady &&
+                baselineSampleCount >= 2 &&
+                indicatorFrames >= 16 &&
+                indicatorFlightProgress >= 0.08
+            val warningPathReady = !roundResumed &&
+                (fastShortPathReady || normalPathReady || longPathReady)
+            val useFastShortThresholds = fastShortPathReady && !normalPathReady
+
+            // The requested six checks are independent warning requirements:
+            // visual trend, rise above the opening baseline, candidate score,
+            // smoothed pre-warning score, corroborating evidence, and persistence.
+            // The first five are scored for each round class using its existing
+            // Build-74 calibration; the sixth is the existing confirmation hold.
+            val baselineRise = candidate - indicatorBaselineScore
+            val trendCheck = when {
+                isLongRound -> signals.trend >= 0.58
+                useFastShortThresholds -> signals.trend >= 0.76
+                else -> signals.trend >= 0.62
+            }
+            val baselineRiseCheck = when {
+                isLongRound -> baselineRise >= max(0.01, indicatorBaselineScore * 0.05)
+                useFastShortThresholds -> baselineRise >= 0.075
+                else -> baselineRise >= 0.06
+            }
+            val candidateScoreCheck = when {
+                isLongRound -> candidate >= max(0.18, indicatorBaselineScore)
+                useFastShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.25)
+                else -> candidate >= max(0.34, indicatorBaselineScore * 1.28)
+            }
+            val smoothedScoreCheck = when {
+                isLongRound -> indicatorPreScore >= max(0.20, indicatorBaselineScore)
+                useFastShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.06)
+                else -> indicatorPreScore >= max(0.40, indicatorBaselineScore + 0.05)
+            }
+
+            val corroborationCheck = if (isLongRound) {
+                val longTrend = signals.trend >= 0.58
+                val longCentral = signals.central >= 0.10
+                val longPlane = signals.plane >= 0.08
+                val longMovement = signals.movement >= 0.06
+                val longMultiplier = signals.multiplier >= 0.10
+                val longCount =
+                    (if (longTrend) 1 else 0) +
+                    (if (longCentral) 1 else 0) +
+                    (if (longPlane) 1 else 0) +
+                    (if (longMovement) 1 else 0) +
+                    (if (longMultiplier) 1 else 0)
+                val longPaired =
+                    (longTrend && (longCentral || longPlane || longMovement || longMultiplier)) ||
+                    (longCentral && (longPlane || longMovement || longMultiplier)) ||
+                    (longMovement && (longPlane || longMultiplier)) ||
+                    (longPlane && longMultiplier)
+                val longVisual = longTrend || longCentral
+                val longAircraft = longPlane || longMovement
+                longCount >= 2 && longPaired && longVisual &&
+                    (longAircraft || longMultiplier)
+            } else {
+                val trendEvidence = signals.trend >= 0.62
+                val centralEvidence = signals.central >= 0.13
+                val planeEvidence = signals.plane >= 0.10
+                val movementEvidence = signals.movement >= 0.11
+                val multiplierEvidence = signals.multiplier >= 0.12
+                val pairedEvidence =
+                    (trendEvidence && (centralEvidence || planeEvidence || movementEvidence || multiplierEvidence)) ||
+                    (centralEvidence && (planeEvidence || movementEvidence || multiplierEvidence)) ||
+                    (movementEvidence && (planeEvidence || multiplierEvidence)) ||
+                    (planeEvidence && multiplierEvidence)
+                independentSignals >= (if (useFastShortThresholds) 3 else 2) &&
+                    pairedEvidence
+            }
+
+            val liveCheckCount =
+                (if (trendCheck) 1 else 0) +
+                (if (baselineRiseCheck) 1 else 0) +
+                (if (candidateScoreCheck) 1 else 0) +
+                (if (smoothedScoreCheck) 1 else 0) +
+                (if (corroborationCheck) 1 else 0)
+            val evidenceBuilding = warningPathReady && liveCheckCount >= 4
+            debugEvidence = evidenceBuilding
+
             if(isLongRound && !indicatorWasLongRound){
                 // Do not carry pre-boundary short/medium evidence into the
-                // independent long-round three-frame confirmation streak.
+                // independent long-round confirmation streak.
                 indicatorPreHold=0
             }
             indicatorWasLongRound=isLongRound
+            val requiredConfirmations=PreFlyTiming.requiredConfirmations(
+                frameDeltaMs,independentSignals,longRound=isLongRound
+            )
             indicatorPreHold=if(isLongRound)
-                PreFlyTiming.updatedLongRoundHold(indicatorPreHold,preEvidence)
+                PreFlyTiming.updatedLongRoundHold(indicatorPreHold,evidenceBuilding)
             else
-                PreFlyTiming.updatedHold(indicatorPreHold,preEvidence)
+                PreFlyTiming.updatedHold(indicatorPreHold,evidenceBuilding)
 
-            // Update a rolling normal-behaviour baseline during quiet observations.
-            // Freeze it whenever the score rises or multiple channels hint at change.
-            if(!roundResumed && baselineReady && !preEvidence && PreFlyTiming.shouldLearnBaseline(
+            val sustainedCheck = indicatorPreHold >= requiredConfirmations
+            val preEvidence = warningPathReady && PreFlyAwayWarningGate.isTriggered(
+                visualTrend = trendCheck,
+                baselineRise = baselineRiseCheck,
+                candidateScore = candidateScoreCheck,
+                smoothedPreWarningScore = smoothedScoreCheck,
+                corroboratingEvidence = corroborationCheck,
+                sustainedEvidence = sustainedCheck
+            )
+
+            // Freeze baseline learning while four live checks are present, so
+            // the opening reference cannot drift upward during a warning streak.
+            if(!roundResumed && baselineReady && !evidenceBuilding && PreFlyTiming.shouldLearnBaseline(
                 candidate=candidate,
                 baselineScore=indicatorBaselineScore,
                 signals=signals
@@ -534,13 +630,7 @@ class ScreenMonitorService : Service() {
                 indicatorBaselineScore=PreFlyTiming.medianBaseline(indicatorBaseline.toList())
             }
 
-            // Strong three-channel evidence can confirm in two frames even at normal
-            // capture cadence; otherwise use three frames, or two on slow capture.
-            val requiredConfirmations=PreFlyTiming.requiredConfirmations(
-                frameDeltaMs,independentSignals,longRound=isLongRound
-            )
-            if(indicatorPreHold>=requiredConfirmations &&
-                indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
+            if(preEvidence && indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
                 val phaseBeforeAlert=indicatorPhaseMachine.phase
                 indicatorPhaseMachine.markPreFlyAway(phaseNowMs)
                 if(phaseBeforeAlert==IndicatorPhase.GREEN &&

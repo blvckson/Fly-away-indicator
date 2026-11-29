@@ -28,6 +28,8 @@ jobs:
         run: gradle testDebugUnitTest --no-daemon
       - name: Emulator app-launch smoke test
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 28
           target: default

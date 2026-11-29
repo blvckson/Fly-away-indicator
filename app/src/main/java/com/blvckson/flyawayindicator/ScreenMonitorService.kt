@@ -281,34 +281,51 @@ class ScreenMonitorService : Service() {
                 (if(planeEvidence)1 else 0)+(if(movementEvidence)1 else 0)
             val pairedEvidence=(trendEvidence && (visualEvidence || movementEvidence || planeEvidence)) ||
                 (visualEvidence && movementEvidence) || (movementEvidence && planeEvidence)
-            // Position alone is not a pre-fly signal: the plane can reach the upper/right
-            // area early in a very long round. Require a meaningful surge above this
-            // round's own opening baseline plus corroborating movement/visual evidence.
+            // Treat the six warning requirements as a 5-of-6 vote.
+            // The first five are live evidence checks; the sixth is persistence.
+            // Keep the normal/short-round context gate so unrelated screen activity
+            // cannot trigger a warning outside a qualifying flight stage.
             val baselineRise = candidate - indicatorBaselineScore
-            val strongVisualSurge = indicatorTrend >= 0.64 &&
-                baselineRise >= 0.055 &&
-                candidate >= max(0.25, indicatorBaselineScore * 1.40)
+            val trendCheck = indicatorTrend >= 0.64
+            val baselineRiseCheck = baselineRise >= 0.055
+            val candidateCheck = candidate >= max(0.25, indicatorBaselineScore * 1.40)
+            val smoothedScoreCheck = indicatorPreScore >= 0.25
+            val corroborationCheck = evidenceCount >= 2 && pairedEvidence
+
             val lateFlightRegion = planePresent &&
                 (state.planeX >= w * 0.78f || state.planeY <= h * 0.20f)
             // Short rounds can end before the plane reaches the late-flight region;
-            // allow only a sharper, multi-signal surge in that case.
+            // allow a sharper multi-signal surge as the alternative context path.
             val strongShortRoundSignal = indicatorFrames >= 4 &&
                 indicatorTrend >= 0.78 &&
                 candidate >= max(0.34, indicatorBaselineScore + 0.10) &&
                 evidenceCount >= 3 && pairedEvidence
-            val preEvidence = strongVisualSurge &&
-                indicatorPreScore >= 0.25 &&
-                evidenceCount >= 2 && pairedEvidence &&
-                ((lateFlightRegion && (lastMove >= 0.075 || central >= 0.12)) ||
-                    strongShortRoundSignal)
-            if(preEvidence){
-                indicatorRoundHadActivity=true
-                indicatorPreHold=(indicatorPreHold+1).coerceAtMost(7)
-            }else{
-                indicatorPreHold=max(0,indicatorPreHold-1)
+            val contextPathCheck =
+                (lateFlightRegion && (lastMove >= 0.075 || central >= 0.12)) ||
+                    strongShortRoundSignal
+
+            val detectedChecks =
+                (if (trendCheck) 1 else 0) +
+                (if (baselineRiseCheck) 1 else 0) +
+                (if (candidateCheck) 1 else 0) +
+                (if (smoothedScoreCheck) 1 else 0) +
+                (if (corroborationCheck) 1 else 0)
+
+            // When four of the five live-evidence checks are present, build the
+            // persistence check. If all five live-evidence checks are present,
+            // the 5-of-6 rule can trigger without waiting for the persistence vote.
+            if (contextPathCheck && detectedChecks >= 4) {
+                indicatorRoundHadActivity = true
+                indicatorPreHold = (indicatorPreHold + 1).coerceAtMost(7)
+            } else {
+                indicatorPreHold = max(0, indicatorPreHold - 1)
             }
-            // Require a sustained late-stage signal; don't flash red on one noisy frame.
-            if(indicatorPreHold>=3) indicatorPreDetected=true
+
+            val sustainedCheck = indicatorPreHold >= 3
+            val totalWarningChecks = detectedChecks + if (sustainedCheck) 1 else 0
+            if (contextPathCheck && totalWarningChecks >= 5) {
+                indicatorPreDetected = true
+            }
 
             // End screens can be missed by OCR. A sustained loss of live-game
             // evidence ends this indicator cycle and guarantees a clean next round.

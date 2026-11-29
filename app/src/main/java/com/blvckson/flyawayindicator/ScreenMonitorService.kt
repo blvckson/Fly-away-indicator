@@ -322,7 +322,7 @@ class ScreenMonitorService : Service() {
             }
 
             val sustainedCheck = indicatorPreHold >= 3
-            val totalWarningChecks = detectedChecks + if (sustainedCheck) 1 else 0
+            val totalWarningChecks = detectedChecks + (if (sustainedCheck) 1 else 0)
             if (contextPathCheck && totalWarningChecks >= 5) {
                 indicatorPreDetected = true
             }

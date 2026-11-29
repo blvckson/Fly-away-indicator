@@ -283,8 +283,7 @@ class ScreenMonitorService : Service() {
                 (visualEvidence && movementEvidence) || (movementEvidence && planeEvidence)
             // Treat the six warning requirements as a 5-of-6 vote.
             // The first five are live evidence checks; the sixth is persistence.
-            // Keep the normal/short-round context gate so unrelated screen activity
-            // cannot trigger a warning outside a qualifying flight stage.
+            // These checks run only after the live-round gate has opened.
             val baselineRise = candidate - indicatorBaselineScore
             val trendCheck = indicatorTrend >= 0.64
             val baselineRiseCheck = baselineRise >= 0.055

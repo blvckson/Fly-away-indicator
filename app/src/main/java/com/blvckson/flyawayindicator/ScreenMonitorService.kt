@@ -631,7 +631,6 @@ class ScreenMonitorService : Service() {
             }
 
             if(preEvidence && indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
-                indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
                 val phaseBeforeAlert=indicatorPhaseMachine.phase
                 indicatorPhaseMachine.markPreFlyAway(phaseNowMs)
                 if(phaseBeforeAlert==IndicatorPhase.GREEN &&

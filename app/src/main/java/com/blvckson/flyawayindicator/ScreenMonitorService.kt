@@ -310,8 +310,14 @@ class ScreenMonitorService : Service() {
             }
 
             val sustainedCheck = indicatorPreHold >= 3
-            val totalWarningChecks = detectedChecks + (if (sustainedCheck) 1 else 0)
-            if (totalWarningChecks >= 5) {
+            if (PreFlyAwayWarningGate.isTriggered(
+                    visualTrend = trendCheck,
+                    baselineRise = baselineRiseCheck,
+                    candidateScore = candidateCheck,
+                    smoothedPreWarningScore = smoothedScoreCheck,
+                    corroboratingEvidence = corroborationCheck,
+                    sustainedEvidence = sustainedCheck
+                )) {
                 indicatorPreDetected = true
             }
 

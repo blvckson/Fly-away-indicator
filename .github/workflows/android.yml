@@ -6,7 +6,7 @@ name: Android Build
 
 on:
   push:
-    branches: [ main, fix/long-round-pre-fly-timing-20261122 ]
+    branches: [ main, fix/long-round-pre-fly-timing-20261122, fix/any-five-of-six-build262 ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:

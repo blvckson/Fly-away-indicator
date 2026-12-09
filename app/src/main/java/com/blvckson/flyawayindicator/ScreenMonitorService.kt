@@ -42,6 +42,10 @@ class ScreenMonitorService : Service() {
         const val EXTRA_STATEMENT="statement"
         const val EXTRA_ROUNDS="rounds"
         const val EXTRA_RED="red"
+        const val EXTRA_EVENT_ELAPSED_MS="event_elapsed_ms"
+        const val EXTRA_EVENT_PROCESSED_ELAPSED_MS="event_processed_elapsed_ms"
+        const val EXTRA_EVENT_QUEUE_DELAY_MS="event_queue_delay_ms"
+        const val EXTRA_EVENT_PROCESSING_MS="event_processing_ms"
         const val ACTION_SHOW_OVERLAY="com.blvckson.flyawayindicator.SHOW_OVERLAY"
     }
 
@@ -136,6 +140,11 @@ class ScreenMonitorService : Service() {
     @Volatile private var processingFrameErrors=0L
     @Volatile private var lastFrameProcessingDurationMs=0L
     @Volatile private var lastFrameQueueDelayMs=0L
+    @Volatile private var lastFrameProcessingStartedAtElapsedMs=0L
+    private var indicatorRedCapturedAtElapsedMs=0L
+    private var indicatorRedProcessedAtElapsedMs=0L
+    private var indicatorRedQueueDelayMs=0L
+    private var indicatorRedProcessingMs=0L
     @Volatile private var lastCaptureFrameError=""
     @Volatile private var lastProcessingFrameError=""
     private val debugCommandReceiver=object : android.content.BroadcastReceiver(){
@@ -168,10 +177,14 @@ class ScreenMonitorService : Service() {
             discard = { captured -> captured.bitmap.recycle() },
             process = { captured ->
                 val startedAt=SystemClock.elapsedRealtime()
+                lastFrameProcessingStartedAtElapsedMs=startedAt
                 lastFrameQueueDelayMs=(startedAt-captured.capturedAtElapsedMs).coerceAtLeast(0L)
                 try {
                     updateLivePreview(captured.bitmap)
-                    processFrame(captured.bitmap,captured.width,captured.height,captured.densityDpi)
+                    processFrame(
+                        captured.bitmap,captured.width,captured.height,captured.densityDpi,
+                        captured.capturedAtElapsedMs
+                    )
                     processedFrameCount++
                 } finally {
                     lastFrameProcessingDurationMs=
@@ -251,6 +264,9 @@ class ScreenMonitorService : Service() {
             var frameBitmap:Bitmap?=null
             try{
                 image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+                // Capture time is recorded immediately after ImageReader delivery,
+                // before bitmap copying or waiting for the analysis worker.
+                val captureTimestampElapsedMs=SystemClock.elapsedRealtime()
                 val plane=image.planes[0]
                 val row=plane.rowStride
                 val stride=plane.pixelStride
@@ -274,7 +290,7 @@ class ScreenMonitorService : Service() {
                     width=w,
                     height=h,
                     densityDpi=densityDpi,
-                    capturedAtElapsedMs=SystemClock.elapsedRealtime()
+                    capturedAtElapsedMs=captureTimestampElapsedMs
                 )
                 // Ownership transfers to the bounded queue; the capture callback can
                 // close the Image immediately instead of waiting for OCR and scoring.
@@ -296,7 +312,9 @@ class ScreenMonitorService : Service() {
         )
     }
 
-    private fun processFrame(frame:Bitmap,w:Int,h:Int,density:Int){
+    private fun processFrame(
+        frame:Bitmap,w:Int,h:Int,density:Int,capturedAtElapsedMs:Long
+    ){
         textVerifier.inspect(frame)
         val textEvidence=textVerifier.evidence()
         val multiplierAppearance=if(multiplierBehaviourTracker.needsSample(textEvidence.observedAtMillis)) {
@@ -335,7 +353,9 @@ class ScreenMonitorService : Service() {
         // The aircraft/game detector already confirms consecutive live frames.
         // Use one phase controller so no second counter or OCR cooldown delays
         // BLACK -> GREEN, and so stale end-text cannot block the following round.
-        val phaseNowMs=SystemClock.elapsedRealtime()
+        // All round-relative timing and signal cadence use the frame's capture
+        // timestamp, not the later time at which OCR/visual analysis finishes.
+        val phaseNowMs=capturedAtElapsedMs
         val wallNowMs=System.currentTimeMillis()
         val previousIndicatorPhase=indicatorPhaseMachine.phase
         val previousRoundStartGeneration=indicatorPhaseMachine.roundStartGeneration
@@ -356,7 +376,11 @@ class ScreenMonitorService : Service() {
         indicatorPhaseMachine.observeScreenPresence(aviatorScreenPresent,nowMs=phaseNowMs)
         val screenSessionEnded=wasAviatorScreenActive &&
             !indicatorPhaseMachine.isAviatorScreenActive
-        indicatorPhaseMachine.observeLive(visualLive,endConfirmed,nowMs=phaseNowMs)
+        indicatorPhaseMachine.observeLive(
+            visualLive,endConfirmed,
+            nowMs=phaseNowMs,
+            displayNowMs=SystemClock.elapsedRealtime()
+        )
         val roundStarted=indicatorPhaseMachine.roundStartGeneration!=previousRoundStartGeneration
         val roundEnded=indicatorPhaseMachine.roundEndGeneration!=previousRoundEndGeneration
         val currentIndicatorPhase=indicatorPhaseMachine.phase
@@ -396,6 +420,10 @@ class ScreenMonitorService : Service() {
             indicatorRoundEndDetector.beginRound(planePresent,textEvidence.observedAtMillis)
             indicatorReacquisitionGate.reset()
             indicatorRoundStartedAtMs=phaseNowMs
+            indicatorRedCapturedAtElapsedMs=0L
+            indicatorRedProcessedAtElapsedMs=0L
+            indicatorRedQueueDelayMs=0L
+            indicatorRedProcessingMs=0L
             indicatorWasLongRound=false
             indicatorPreScore=0.0
             indicatorPreHold=0
@@ -710,10 +738,19 @@ class ScreenMonitorService : Service() {
 
             if(preEvidence && indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
                 val phaseBeforeAlert=indicatorPhaseMachine.phase
-                indicatorPhaseMachine.markPreFlyAway(phaseNowMs)
+                indicatorPhaseMachine.markPreFlyAway(
+                    nowMs=phaseNowMs,
+                    displayNowMs=SystemClock.elapsedRealtime()
+                )
                 if(phaseBeforeAlert==IndicatorPhase.GREEN &&
                     indicatorPhaseMachine.phase==IndicatorPhase.RED){
                     indicatorPreDetected=true
+                    indicatorRedCapturedAtElapsedMs=phaseNowMs
+                    indicatorRedProcessedAtElapsedMs=SystemClock.elapsedRealtime()
+                    indicatorRedQueueDelayMs=lastFrameQueueDelayMs
+                    indicatorRedProcessingMs=(
+                        indicatorRedProcessedAtElapsedMs-lastFrameProcessingStartedAtElapsedMs
+                    ).coerceAtLeast(0L)
                     latchedRedSignalReport=lastIndicatorSignalReport
                     // Vibrate only for the single permitted GREEN -> RED transition.
                     vibrateForPreFlyAway()
@@ -836,8 +873,14 @@ class ScreenMonitorService : Service() {
                 "Indicator is black. Waiting for verified live-round evidence.")
             IndicatorPhase.GREEN -> publish("ROUND VISUAL MONITORING — GREEN",false,
                 "Aviator live round confirmed. Tracking visual behaviour for the pre-fly-away change.")
-            IndicatorPhase.RED -> publish("PRE-FLY-AWAY DETECTED",true,
-                "Pre-fly-away visual/behavioural transition detected. Red indicator ON. ${latchedRedSignalReport.ifBlank { lastIndicatorSignalReport }}")
+            IndicatorPhase.RED -> publish(
+                "PRE-FLY-AWAY DETECTED",true,
+                "Pre-fly-away visual/behavioural transition detected. Red indicator ON. ${latchedRedSignalReport.ifBlank { lastIndicatorSignalReport }}",
+                eventElapsedMs=indicatorRedCapturedAtElapsedMs,
+                eventProcessedAtElapsedMs=indicatorRedProcessedAtElapsedMs,
+                eventQueueDelayMs=indicatorRedQueueDelayMs,
+                eventProcessingMs=indicatorRedProcessingMs
+            )
         }
 
         lastFrame?.recycle()
@@ -958,7 +1001,13 @@ class ScreenMonitorService : Service() {
         return total.toDouble()/max(1,n*255)
     }
 
-    private fun publish(status:String,pre:Boolean,statement:String){
+    private fun publish(
+        status:String,pre:Boolean,statement:String,
+        eventElapsedMs:Long?=null,
+        eventProcessedAtElapsedMs:Long?=null,
+        eventQueueDelayMs:Long=0L,
+        eventProcessingMs:Long=0L
+    ){
         if(status==lastPublishedStatus && pre==lastPublishedPre && statement==lastPublishedStatement) return
         lastPublishedStatus=status
         lastPublishedPre=pre
@@ -986,7 +1035,19 @@ class ScreenMonitorService : Service() {
                 IndicatorPhase.BLACK -> 0xE6202124.toInt()
             })
         }
-        sendBroadcast(Intent(ACTION_STATUS).putExtra(EXTRA_STATUS,status).putExtra(EXTRA_STATEMENT,statement).putExtra(EXTRA_RED,pre).putExtra(EXTRA_ROUNDS,store.all().size))
+        val processedAt=eventProcessedAtElapsedMs ?: SystemClock.elapsedRealtime()
+        val eventAt=eventElapsedMs ?: processedAt
+        sendBroadcast(
+            Intent(ACTION_STATUS)
+                .putExtra(EXTRA_STATUS,status)
+                .putExtra(EXTRA_STATEMENT,statement)
+                .putExtra(EXTRA_RED,pre)
+                .putExtra(EXTRA_ROUNDS,store.all().size)
+                .putExtra(EXTRA_EVENT_ELAPSED_MS,eventAt)
+                .putExtra(EXTRA_EVENT_PROCESSED_ELAPSED_MS,processedAt)
+                .putExtra(EXTRA_EVENT_QUEUE_DELAY_MS,eventQueueDelayMs)
+                .putExtra(EXTRA_EVENT_PROCESSING_MS,eventProcessingMs)
+        )
     }
 
     private fun vibrateForPreFlyAway(){

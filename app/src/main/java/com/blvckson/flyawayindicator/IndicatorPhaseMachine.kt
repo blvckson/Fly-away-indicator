@@ -108,7 +108,8 @@ internal class IndicatorPhaseMachine(
     fun observeLive(
         visualLive: Boolean,
         endConfirmed: Boolean,
-        nowMs: Long = System.nanoTime() / 1_000_000L
+        nowMs: Long = System.nanoTime() / 1_000_000L,
+        displayNowMs: Long = nowMs
     ): IndicatorPhase {
         // A positively identified live round can establish the screen session
         // even before the first OCR identity sample is available.
@@ -132,7 +133,7 @@ internal class IndicatorPhaseMachine(
         // Keep the existing RED display duration, then return directly to GREEN.
         // The current round remains locked against another RED until its end.
         if (phase == IndicatorPhase.RED &&
-            nowMs - redStartedAtMs >= redVisibleDurationMs
+            displayNowMs - redStartedAtMs >= redVisibleDurationMs
         ) {
             phase = IndicatorPhase.GREEN
             redStartedAtMs = 0L
@@ -153,11 +154,14 @@ internal class IndicatorPhaseMachine(
     }
 
     /** RED can be issued only once between affirmative round starts and ends. */
-    fun markPreFlyAway(nowMs: Long = System.nanoTime() / 1_000_000L): IndicatorPhase {
+    fun markPreFlyAway(
+        nowMs: Long = System.nanoTime() / 1_000_000L,
+        displayNowMs: Long = nowMs
+    ): IndicatorPhase {
         if (phase == IndicatorPhase.GREEN && roundActive && !redIssuedThisRound) {
             redIssuedThisRound = true
             phase = IndicatorPhase.RED
-            redStartedAtMs = nowMs
+            redStartedAtMs = displayNowMs
         }
         return phase
     }

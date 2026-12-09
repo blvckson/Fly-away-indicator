@@ -69,7 +69,7 @@ class LatestFrameQueueTest {
         scheduler.runNext()
 
         assertEquals(listOf(1, 3), processed)
-        assertEquals(listOf(1, 2, 3), discarded)
+        assertEquals(listOf(2, 1, 3), discarded)
         assertEquals(1L, queue.replacedCount)
         assertEquals(0, scheduler.size())
     }

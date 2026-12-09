@@ -32,6 +32,22 @@ import java.util.concurrent.CopyOnWriteArrayList
 class IndicatorWarningReplayTest {
     private data class StatusEvent(val status: String, val atMs: Long)
 
+    private data class DebugFrameSample(
+        val atMs: Long,
+        val phase: String,
+        val roundActive: Boolean,
+        val roundStartGeneration: Long,
+        val roundEndGeneration: Long,
+        val roundElapsedMs: Long,
+        val captureFrames: Long,
+        val processedFrames: Long,
+        val queueReplacements: Long,
+        val captureErrors: Long,
+        val processingErrors: Long,
+        val frameProcessingMs: Long,
+        val frameQueueDelayMs: Long
+    )
+
     private data class RoundCase(
         val name: String,
         val durationMs: Long,
@@ -45,12 +61,30 @@ class IndicatorWarningReplayTest {
         val device = UiDevice.getInstance(instrumentation)
         val events = CopyOnWriteArrayList<StatusEvent>()
         val diagnostics = CopyOnWriteArrayList<String>()
+        val frameSamples = CopyOnWriteArrayList<DebugFrameSample>()
         val replayLifecycleEvents = CopyOnWriteArrayList<String>()
         val overlayHiddenAt = CopyOnWriteArrayList<Long>()
         val roundStartAcks = CopyOnWriteArrayList<Long>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == ScreenMonitorService.ACTION_DEBUG_FRAME) {
+                    frameSamples.add(
+                        DebugFrameSample(
+                            atMs = SystemClock.elapsedRealtime(),
+                            phase = intent.getStringExtra("phase").orEmpty(),
+                            roundActive = intent.getBooleanExtra("roundActive", false),
+                            roundStartGeneration = intent.getLongExtra("roundStartGeneration", 0L),
+                            roundEndGeneration = intent.getLongExtra("roundEndGeneration", 0L),
+                            roundElapsedMs = intent.getLongExtra("roundElapsedMs", 0L),
+                            captureFrames = intent.getLongExtra("captureFrames", 0L),
+                            processedFrames = intent.getLongExtra("processedFrames", 0L),
+                            queueReplacements = intent.getLongExtra("queueReplacements", 0L),
+                            captureErrors = intent.getLongExtra("captureFrameErrors", 0L),
+                            processingErrors = intent.getLongExtra("processingFrameErrors", 0L),
+                            frameProcessingMs = intent.getLongExtra("frameProcessingMs", 0L),
+                            frameQueueDelayMs = intent.getLongExtra("frameQueueDelayMs", 0L)
+                        )
+                    )
                     diagnostics.add(
                         "phase=${intent.getStringExtra("phase")}" +
                             " screenPresent=${intent.getBooleanExtra("screenPresent", false)}" +
@@ -266,6 +300,7 @@ class IndicatorWarningReplayTest {
             for ((index, roundCase) in cases.withIndex()) {
                 val redCountBefore = events.count { it.status == "PRE-FLY-AWAY DETECTED" }
                 val diagnosticsBeforeRound = diagnostics.size
+                val frameSamplesBeforeRound = frameSamples.size
                 val previousStartGeneration = diagnostics.lastOrNull()
                     ?.let { debugLongField(it, "roundStartGeneration") } ?: 0L
                 val previousEndGeneration = diagnostics.lastOrNull()
@@ -395,6 +430,41 @@ class IndicatorWarningReplayTest {
                         "roundFrames=${diagnostics.drop(diagnosticsBeforeRound).takeLast(35).joinToString(" | ")}",
                     roundEndConfirmed
                 )
+
+                // The visible warning is only one part of performance. Require
+                // continuous monitor heartbeats while this round is active, and
+                // fail on capture/processing errors or stale queued frames.
+                val activeFrameSamples = frameSamples.drop(frameSamplesBeforeRound).filter {
+                    it.roundActive &&
+                        it.roundStartGeneration == previousStartGeneration + 1L
+                }
+                val minimumHeartbeats = (roundCase.durationMs / 1_000L).toInt().coerceAtLeast(1)
+                assertTrue(
+                    "${roundCase.name}: too few monitor heartbeats for full-round coverage. " +
+                        "expectedAtLeast=$minimumHeartbeats actual=${activeFrameSamples.size}; " +
+                        "recent=${activeFrameSamples.takeLast(20)}",
+                    activeFrameSamples.size >= minimumHeartbeats
+                )
+                val maximumFrameGapMs = activeFrameSamples.zipWithNext()
+                    .maxOfOrNull { (first, second) -> second.atMs - first.atMs } ?: Long.MAX_VALUE
+                assertTrue(
+                    "${roundCase.name}: frame monitoring stalled during the round. " +
+                        "maximumGapMs=$maximumFrameGapMs; recent=${activeFrameSamples.takeLast(20)}",
+                    maximumFrameGapMs <= 1_500L
+                )
+                assertTrue(
+                    "${roundCase.name}: capture or frame analysis reported an error. " +
+                        "samples=${activeFrameSamples.takeLast(20)}",
+                    activeFrameSamples.none {
+                        it.captureErrors > 0L || it.processingErrors > 0L
+                    }
+                )
+                assertTrue(
+                    "${roundCase.name}: latest-frame queue delivered stale frames. " +
+                        "samples=${activeFrameSamples.takeLast(20)}",
+                    activeFrameSamples.all { it.frameQueueDelayMs <= 750L }
+                )
+
                 if (index < cases.lastIndex) {
                     // Model the real between-round betting screen: the Aviator screen
                     // stays present and GREEN, but there is no live aircraft. Let the

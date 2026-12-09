@@ -24,6 +24,14 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 class ScreenMonitorService : Service() {
+    private data class CapturedFrame(
+        val bitmap: Bitmap,
+        val width: Int,
+        val height: Int,
+        val densityDpi: Int,
+        val capturedAtElapsedMs: Long
+    )
+
     companion object {
         const val ACTION_STATUS="com.blvckson.flyawayindicator.STATUS"
         const val ACTION_DEBUG_FRAME="com.blvckson.flyawayindicator.DEBUG_FRAME"
@@ -54,6 +62,9 @@ class ScreenMonitorService : Service() {
     private lateinit var store:RoundRecordStore
     private val thread=HandlerThread("FlyAwayCapture",Process.THREAD_PRIORITY_DISPLAY)
     private lateinit var handler:Handler
+    private val frameAnalysisThread=HandlerThread("FlyAwayFrameAnalysis",Process.THREAD_PRIORITY_DISPLAY)
+    private lateinit var frameAnalysisHandler:Handler
+    private lateinit var frameQueue:LatestFrameQueue<CapturedFrame>
     private lateinit var main:Handler
     private var overlay:TextView?=null
     private var preview:ImageView?=null
@@ -117,8 +128,16 @@ class ScreenMonitorService : Service() {
     private var indicatorFlightProgress=0.0
     private var lastIndicatorSignalReport="Signal indices /100 — awaiting first live-round sample."
     private var latchedRedSignalReport=""
-    // Debug-build-only telemetry for calibrating the synthetic warning replay.
+    // Debug-build-only telemetry for round replay and capture-pipeline health.
     private var lastDebugFrameBroadcastAtMs=0L
+    @Volatile private var capturedFrameCount=0L
+    @Volatile private var processedFrameCount=0L
+    @Volatile private var captureFrameErrors=0L
+    @Volatile private var processingFrameErrors=0L
+    @Volatile private var lastFrameProcessingDurationMs=0L
+    @Volatile private var lastFrameQueueDelayMs=0L
+    @Volatile private var lastCaptureFrameError=""
+    @Volatile private var lastProcessingFrameError=""
     private val debugCommandReceiver=object : android.content.BroadcastReceiver(){
         override fun onReceive(context:android.content.Context?,intent:Intent?){
             if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0) return
@@ -138,6 +157,33 @@ class ScreenMonitorService : Service() {
         analysisHandler=Handler(analysisThread.looper)
         thread.start()
         handler=Handler(thread.looper)
+        frameAnalysisThread.start()
+        frameAnalysisHandler=Handler(frameAnalysisThread.looper)
+        frameQueue=LatestFrameQueue(
+            scheduleDrain = { drain ->
+                if (!frameAnalysisHandler.post { drain() }) {
+                    throw IllegalStateException("Frame-analysis handler is not accepting work.")
+                }
+            },
+            discard = { captured -> captured.bitmap.recycle() },
+            process = { captured ->
+                val startedAt=SystemClock.elapsedRealtime()
+                lastFrameQueueDelayMs=(startedAt-captured.capturedAtElapsedMs).coerceAtLeast(0L)
+                try {
+                    updateLivePreview(captured.bitmap)
+                    processFrame(captured.bitmap,captured.width,captured.height,captured.densityDpi)
+                    processedFrameCount++
+                } finally {
+                    lastFrameProcessingDurationMs=
+                        (SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(0L)
+                }
+            },
+            onFailure = { failure ->
+                processingFrameErrors++
+                lastProcessingFrameError=
+                    "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
+            }
+        )
         main=Handler(Looper.getMainLooper())
         val debugFilter = android.content.IntentFilter(ACTION_DEBUG_HIDE_PREVIEW).apply {
             addAction(ACTION_DEBUG_HIDE_OVERLAY)
@@ -193,29 +239,61 @@ class ScreenMonitorService : Service() {
     }
 
     private fun startCapture(){
-        if(reader!=null)return
-        val m=resources.displayMetrics
-        val w=m.widthPixels
-        val h=m.heightPixels
+        if(reader!=null || projection==null)return
+        val metrics=resources.displayMetrics
+        val w=metrics.widthPixels
+        val h=metrics.heightPixels
+        val densityDpi=metrics.densityDpi
         reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
         reader!!.setOnImageAvailableListener({ir->
-            val image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+            var image:android.media.Image?=null
+            var rawBitmap:Bitmap?=null
+            var frameBitmap:Bitmap?=null
             try{
-                val p=image.planes[0]
-                val row=p.rowStride
-                val stride=p.pixelStride
+                image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+                val plane=image.planes[0]
+                val row=plane.rowStride
+                val stride=plane.pixelStride
                 val padded=w+(row-stride*w)/stride
-                val raw=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
-                p.buffer.rewind()
-                raw.copyPixelsFromBuffer(p.buffer)
-                val frame=if(padded==w) raw else Bitmap.createBitmap(raw,0,0,w,h)
-                if(frame!==raw)raw.recycle()
-                updateLivePreview(frame)
-                processFrame(frame,w,h,m.densityDpi)
-                frame.recycle()
-            }catch(_:Throwable){}finally{image.close()}
+                rawBitmap=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
+                plane.buffer.rewind()
+                rawBitmap!!.copyPixelsFromBuffer(plane.buffer)
+
+                val readyBitmap=if(padded==w){
+                    rawBitmap.also { rawBitmap=null }
+                }else{
+                    Bitmap.createBitmap(rawBitmap!!,0,0,w,h).also {
+                        rawBitmap!!.recycle()
+                        rawBitmap=null
+                    }
+                }
+                frameBitmap=readyBitmap
+                capturedFrameCount++
+                val captured=CapturedFrame(
+                    bitmap=readyBitmap,
+                    width=w,
+                    height=h,
+                    densityDpi=densityDpi,
+                    capturedAtElapsedMs=SystemClock.elapsedRealtime()
+                )
+                // Ownership transfers to the bounded queue; the capture callback can
+                // close the Image immediately instead of waiting for OCR and scoring.
+                frameBitmap=null
+                frameQueue.offer(captured)
+            }catch(failure:Throwable){
+                captureFrameErrors++
+                lastCaptureFrameError=
+                    "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
+            }finally{
+                frameBitmap?.recycle()
+                rawBitmap?.recycle()
+                image?.close()
+            }
         },handler)
-        projection?.createVirtualDisplay("FlyAwayAnalysis",w,h,m.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler)
+        projection?.createVirtualDisplay(
+            "FlyAwayAnalysis",w,h,densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler
+        )
     }
 
     private fun processFrame(frame:Bitmap,w:Int,h:Int,density:Int){
@@ -741,6 +819,15 @@ class ScreenMonitorService : Service() {
                     .putExtra("preEvidence",debugEvidence)
                     .putExtra("preHold",indicatorPreHold)
                     .putExtra("reacquisitionSkip",skipForReacquisition)
+                    .putExtra("captureFrames",capturedFrameCount)
+                    .putExtra("processedFrames",processedFrameCount)
+                    .putExtra("queueReplacements",frameQueue.replacedCount)
+                    .putExtra("captureFrameErrors",captureFrameErrors)
+                    .putExtra("processingFrameErrors",processingFrameErrors)
+                    .putExtra("frameProcessingMs",lastFrameProcessingDurationMs)
+                    .putExtra("frameQueueDelayMs",lastFrameQueueDelayMs)
+                    .putExtra("lastCaptureError",lastCaptureFrameError)
+                    .putExtra("lastProcessingError",lastProcessingFrameError)
             )
         }
 
@@ -1090,11 +1177,24 @@ class ScreenMonitorService : Service() {
     override fun onDestroy(){
         try{unregisterReceiver(debugCommandReceiver)}catch(_:Throwable){}
         try{finishRound()}catch(_:Throwable){}
+        try{reader?.setOnImageAvailableListener(null,null)}catch(_:Throwable){}
+        try{frameQueue.close()}catch(_:Throwable){}
         reader?.close();reader=null;projection?.stop();projection=null
         recorder?.release();recorder=null
-        lastFrame?.recycle();lastFrame=null
-        redReader.close()
-        textVerifier.close()
+        if(::frameAnalysisHandler.isInitialized){
+            // Run detector/bitmap cleanup after any in-flight frame finishes, on the
+            // same worker that owns those mutable objects.
+            frameAnalysisHandler.post {
+                lastFrame?.recycle();lastFrame=null
+                redReader.close()
+                textVerifier.close()
+            }
+            frameAnalysisThread.quitSafely()
+        }else{
+            lastFrame?.recycle();lastFrame=null
+            redReader.close()
+            textVerifier.close()
+        }
         overlayContainer?.let{wm?.removeView(it)};overlayContainer=null;overlay=null;preview=null
         previewBitmap?.recycle();previewBitmap=null
         thread.quitSafely()

@@ -83,7 +83,7 @@ class IndicatorWarningReplayTest {
             "round,duration_ms,signal_at_ms,warning_capture_elapsed_ms," +
                 "warning_processed_elapsed_ms,warning_observed_elapsed_ms,signal_delay_ms," +
                 "round_elapsed_ms,warning_lead_ms,queue_delay_ms,analysis_ms," +
-                "capture_to_decision_ms,broadcast_delivery_ms,capture_to_observed_ms\\n"
+                "capture_to_decision_ms,broadcast_delivery_ms,capture_to_observed_ms\n"
         )
         val signalDelays = mutableListOf<Long>()
         val captureToDecisionLatencies = mutableListOf<Long>()
@@ -448,7 +448,7 @@ class IndicatorWarningReplayTest {
                         captureToDecisionLatencyMs,
                         broadcastDeliveryLatencyMs,
                         captureToObservedLatencyMs
-                    ).joinToString(",") + "\\n"
+                    ).joinToString(",") + "\n"
                 )
 
                 assertTrue(
@@ -638,16 +638,16 @@ class IndicatorWarningReplayTest {
                 fun average(values: List<Long>): Double =
                     if (values.isEmpty()) 0.0 else values.average()
                 timingSummaryReport.writeText(
-                    "rounds_recorded=${signalDelays.size}\\n" +
-                        "signal_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(signalDelays))}\\n" +
-                        "signal_delay_median_ms=${"%.1f".format(java.util.Locale.US, medianSignalDelay)}\\n" +
-                        "signal_delay_max_ms=${signalDelays.maxOrNull() ?: 0L}\\n" +
-                        "capture_to_decision_mean_ms=${"%.1f".format(java.util.Locale.US, average(captureToDecisionLatencies))}\\n" +
-                        "capture_to_decision_max_ms=${captureToDecisionLatencies.maxOrNull() ?: 0L}\\n" +
-                        "queue_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(queueDelays))}\\n" +
-                        "queue_delay_max_ms=${queueDelays.maxOrNull() ?: 0L}\\n" +
-                        "analysis_mean_ms=${"%.1f".format(java.util.Locale.US, average(analysisDurations))}\\n" +
-                        "analysis_max_ms=${analysisDurations.maxOrNull() ?: 0L}\\n"
+                    "rounds_recorded=${signalDelays.size}\n" +
+                        "signal_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(signalDelays))}\n" +
+                        "signal_delay_median_ms=${"%.1f".format(java.util.Locale.US, medianSignalDelay)}\n" +
+                        "signal_delay_max_ms=${signalDelays.maxOrNull() ?: 0L}\n" +
+                        "capture_to_decision_mean_ms=${"%.1f".format(java.util.Locale.US, average(captureToDecisionLatencies))}\n" +
+                        "capture_to_decision_max_ms=${captureToDecisionLatencies.maxOrNull() ?: 0L}\n" +
+                        "queue_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(queueDelays))}\n" +
+                        "queue_delay_max_ms=${queueDelays.maxOrNull() ?: 0L}\n" +
+                        "analysis_mean_ms=${"%.1f".format(java.util.Locale.US, average(analysisDurations))}\n" +
+                        "analysis_max_ms=${analysisDurations.maxOrNull() ?: 0L}\n"
                 )
             } catch (_: Throwable) {
                 // Preserve the test outcome if the emulator cannot write optional timing artifacts.

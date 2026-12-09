@@ -260,7 +260,7 @@ class ScreenMonitorService : Service() {
                 rawBitmap!!.copyPixelsFromBuffer(plane.buffer)
 
                 val readyBitmap=if(padded==w){
-                    rawBitmap.also { rawBitmap=null }
+                    rawBitmap!!.also { rawBitmap=null }
                 }else{
                     Bitmap.createBitmap(rawBitmap!!,0,0,w,h).also {
                         rawBitmap!!.recycle()

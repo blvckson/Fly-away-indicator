@@ -17,6 +17,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -30,7 +31,15 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 @RunWith(AndroidJUnit4::class)
 class IndicatorWarningReplayTest {
-    private data class StatusEvent(val status: String, val atMs: Long)
+    private data class StatusEvent(
+        val status: String,
+        /** Capture-clock timestamp for the frame that caused the status transition. */
+        val atMs: Long,
+        val processedAtMs: Long,
+        val observedAtMs: Long,
+        val queueDelayMs: Long,
+        val processingMs: Long
+    )
 
     private data class DebugFrameSample(
         val atMs: Long,
@@ -65,6 +74,21 @@ class IndicatorWarningReplayTest {
         val replayLifecycleEvents = CopyOnWriteArrayList<String>()
         val overlayHiddenAt = CopyOnWriteArrayList<Long>()
         val roundStartAcks = CopyOnWriteArrayList<Long>()
+        val timingReportDirectory = targetContext.getExternalFilesDir("test-reports")
+            ?: targetContext.filesDir
+        timingReportDirectory.mkdirs()
+        val timingReport = File(timingReportDirectory, "warning-timing.csv")
+        val timingSummaryReport = File(timingReportDirectory, "warning-timing-summary.txt")
+        timingReport.writeText(
+            "round,duration_ms,signal_at_ms,warning_capture_elapsed_ms," +
+                "warning_processed_elapsed_ms,warning_observed_elapsed_ms,signal_delay_ms," +
+                "round_elapsed_ms,warning_lead_ms,queue_delay_ms,analysis_ms," +
+                "capture_to_decision_ms,broadcast_delivery_ms,capture_to_observed_ms\\n"
+        )
+        val signalDelays = mutableListOf<Long>()
+        val captureToDecisionLatencies = mutableListOf<Long>()
+        val queueDelays = mutableListOf<Long>()
+        val analysisDurations = mutableListOf<Long>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == ScreenMonitorService.ACTION_DEBUG_FRAME) {
@@ -150,7 +174,25 @@ class IndicatorWarningReplayTest {
                     return
                 }
                 val status = intent?.getStringExtra(ScreenMonitorService.EXTRA_STATUS) ?: return
-                events.add(StatusEvent(status, SystemClock.elapsedRealtime()))
+                val observedAtMs = SystemClock.elapsedRealtime()
+                events.add(
+                    StatusEvent(
+                        status = status,
+                        atMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_ELAPSED_MS, observedAtMs
+                        ),
+                        processedAtMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_PROCESSED_ELAPSED_MS, observedAtMs
+                        ),
+                        observedAtMs = observedAtMs,
+                        queueDelayMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_QUEUE_DELAY_MS, 0L
+                        ),
+                        processingMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_PROCESSING_MS, 0L
+                        )
+                    )
+                )
             }
         }
 
@@ -379,6 +421,35 @@ class IndicatorWarningReplayTest {
                 val measuredSignalDelay = redEvent!!.atMs - (roundStartAt + roundCase.signalAtMs)
                 val measuredRoundElapsed = redEvent.atMs - roundStartAt
                 val warningLeadTime = roundCase.durationMs - measuredRoundElapsed
+                val captureToDecisionLatencyMs =
+                    (redEvent.processedAtMs - redEvent.atMs).coerceAtLeast(0L)
+                val broadcastDeliveryLatencyMs =
+                    (redEvent.observedAtMs - redEvent.processedAtMs).coerceAtLeast(0L)
+                val captureToObservedLatencyMs =
+                    (redEvent.observedAtMs - redEvent.atMs).coerceAtLeast(0L)
+
+                signalDelays.add(measuredSignalDelay)
+                captureToDecisionLatencies.add(captureToDecisionLatencyMs)
+                queueDelays.add(redEvent.queueDelayMs)
+                analysisDurations.add(redEvent.processingMs)
+                timingReport.appendText(
+                    listOf(
+                        roundCase.name,
+                        roundCase.durationMs,
+                        roundCase.signalAtMs,
+                        redEvent.atMs,
+                        redEvent.processedAtMs,
+                        redEvent.observedAtMs,
+                        measuredSignalDelay,
+                        measuredRoundElapsed,
+                        warningLeadTime,
+                        redEvent.queueDelayMs,
+                        redEvent.processingMs,
+                        captureToDecisionLatencyMs,
+                        broadcastDeliveryLatencyMs,
+                        captureToObservedLatencyMs
+                    ).joinToString(",") + "\\n"
+                )
 
                 assertTrue(
                     "${roundCase.name}: RED appeared before the injected pre-fly signal. " +
@@ -519,6 +590,10 @@ class IndicatorWarningReplayTest {
                         " signalDelayMs=${measuredSignalDelay}" +
                         " redAtRoundMs=${measuredRoundElapsed}" +
                         " warningLeadMs=${warningLeadTime}" +
+                        " captureToDecisionMs=${captureToDecisionLatencyMs}" +
+                        " queueDelayMs=${redEvent.queueDelayMs}" +
+                        " analysisMs=${redEvent.processingMs}" +
+                        " broadcastDeliveryMs=${broadcastDeliveryLatencyMs}" +
                         " redCount=${redCountAfter - redCountBefore}" +
                         " greenReturned=true"
                 )
@@ -552,6 +627,31 @@ class IndicatorWarningReplayTest {
                 blackAfterLeavingScreen
             )
         } finally {
+            try {
+                val sortedSignalDelays = signalDelays.sorted()
+                val medianSignalDelay = if (sortedSignalDelays.isEmpty()) 0.0 else {
+                    val middle = sortedSignalDelays.size / 2
+                    if (sortedSignalDelays.size % 2 == 0) {
+                        (sortedSignalDelays[middle - 1] + sortedSignalDelays[middle]) / 2.0
+                    } else sortedSignalDelays[middle].toDouble()
+                }
+                fun average(values: List<Long>): Double =
+                    if (values.isEmpty()) 0.0 else values.average()
+                timingSummaryReport.writeText(
+                    "rounds_recorded=${signalDelays.size}\\n" +
+                        "signal_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(signalDelays))}\\n" +
+                        "signal_delay_median_ms=${"%.1f".format(java.util.Locale.US, medianSignalDelay)}\\n" +
+                        "signal_delay_max_ms=${signalDelays.maxOrNull() ?: 0L}\\n" +
+                        "capture_to_decision_mean_ms=${"%.1f".format(java.util.Locale.US, average(captureToDecisionLatencies))}\\n" +
+                        "capture_to_decision_max_ms=${captureToDecisionLatencies.maxOrNull() ?: 0L}\\n" +
+                        "queue_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(queueDelays))}\\n" +
+                        "queue_delay_max_ms=${queueDelays.maxOrNull() ?: 0L}\\n" +
+                        "analysis_mean_ms=${"%.1f".format(java.util.Locale.US, average(analysisDurations))}\\n" +
+                        "analysis_max_ms=${analysisDurations.maxOrNull() ?: 0L}\\n"
+                )
+            } catch (_: Throwable) {
+                // Preserve the test outcome if the emulator cannot write optional timing artifacts.
+            }
             try { mainScenario?.close() } catch (_: Throwable) {}
             try { targetContext.stopService(Intent(targetContext, ScreenMonitorService::class.java)) } catch (_: Throwable) {}
             try { targetContext.unregisterReceiver(receiver) } catch (_: Throwable) {}

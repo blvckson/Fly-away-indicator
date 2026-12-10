@@ -46,6 +46,7 @@ class ScreenMonitorService : Service() {
         const val EXTRA_EVENT_PROCESSED_ELAPSED_MS="event_processed_elapsed_ms"
         const val EXTRA_EVENT_QUEUE_DELAY_MS="event_queue_delay_ms"
         const val EXTRA_EVENT_PROCESSING_MS="event_processing_ms"
+        const val EXTRA_EVENT_UI_UPDATED_ELAPSED_MS="event_ui_updated_elapsed_ms"
         const val ACTION_SHOW_OVERLAY="com.blvckson.flyawayindicator.SHOW_OVERLAY"
     }
 

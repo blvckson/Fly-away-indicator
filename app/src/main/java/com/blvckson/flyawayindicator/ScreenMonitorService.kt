@@ -362,15 +362,13 @@ class ScreenMonitorService : Service() {
         val previousRoundEndGeneration=indicatorPhaseMachine.roundEndGeneration
         val wasRoundActive=indicatorPhaseMachine.isRoundActive
         val wasAviatorScreenActive=indicatorPhaseMachine.isAviatorScreenActive
-        if(wasRoundActive){
-            indicatorRoundEndDetector.observeFrame(
-                phaseNowMs,wallNowMs,planePresent,textEvidence
-            )
-        }
-        val fallbackEndConfirmed=wasRoundActive && indicatorRoundEndDetector.isConfirmed(
-            phaseNowMs,wallNowMs,textEvidence
+        val inferredRoundRestart=wasRoundActive && indicatorRoundEndDetector.observeFrame(
+            phaseNowMs,wallNowMs,planePresent,textEvidence,
+            state.planeX,state.planeY,w,h
         )
-        val endConfirmed=textEvidence.endConfirmed || fallbackEndConfirmed
+        val fallbackEndConfirmed=wasRoundActive && !inferredRoundRestart &&
+            indicatorRoundEndDetector.isConfirmed(phaseNowMs,wallNowMs,textEvidence)
+        val endConfirmed=textEvidence.endConfirmed || fallbackEndConfirmed || inferredRoundRestart
         val aviatorScreenPresent=visualLive || endConfirmed ||
             textVerifier.isAviatorScreenVisible(wallNowMs)
         indicatorPhaseMachine.observeScreenPresence(aviatorScreenPresent,nowMs=phaseNowMs)
@@ -417,7 +415,10 @@ class ScreenMonitorService : Service() {
         if(roundStarted){
             // Start fresh lifecycle helpers only for a genuinely new round. Seed
             // aircraft presence from this accepted live frame; do not reset on misses.
-            indicatorRoundEndDetector.beginRound(planePresent,textEvidence.observedAtMillis)
+            indicatorRoundEndDetector.beginRound(
+                planePresent,textEvidence.observedAtMillis,
+                state.planeX,state.planeY,w,h
+            )
             indicatorReacquisitionGate.reset()
             indicatorRoundStartedAtMs=phaseNowMs
             indicatorRedCapturedAtElapsedMs=0L
@@ -458,8 +459,9 @@ class ScreenMonitorService : Service() {
             indicatorLastFrameAtMs=0L
             indicatorPreDetected=false
         }else if(roundEnded){
-            // OCR FLEW AWAY or the multi-signal fallback releases the round lock.
-            // Reset only now, never on a brief or isolated detector dropout.
+            // OCR FLEW AWAY, the sustained result-screen fallback, or a verified
+            // return to the opening aircraft position releases the round lock.
+            // The restart path requires prior flight progress and fresh bet-ready OCR.
             indicatorRoundEndDetector.reset()
             indicatorReacquisitionGate.reset()
             indicatorRoundStartedAtMs=0L

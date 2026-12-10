@@ -1,5 +1,7 @@
 name: Android Build
 
+# The Android 8.1 replay exports capture, processing, and main-thread UI-update timings.
+
 # Feature-branch pushes run unit tests, package an APK, and exercise the app on
 # an Android 8.1 emulator. The emulator smoke test covers the UI and the actual
 # MediaProjection-consent -> foreground-service -> ImageReader startup path.

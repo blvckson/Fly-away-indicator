@@ -368,7 +368,8 @@ class ScreenMonitorService : Service() {
         )
         val fallbackEndConfirmed=wasRoundActive && !inferredRoundRestart &&
             indicatorRoundEndDetector.isConfirmed(phaseNowMs,wallNowMs,textEvidence)
-        val endConfirmed=textEvidence.endConfirmed || fallbackEndConfirmed || inferredRoundRestart
+        val endConfirmed=inferredRoundRestart ||
+            (!visualLive && (textEvidence.endConfirmed || fallbackEndConfirmed))
         val aviatorScreenPresent=visualLive || endConfirmed ||
             textVerifier.isAviatorScreenVisible(wallNowMs)
         indicatorPhaseMachine.observeScreenPresence(aviatorScreenPresent,nowMs=phaseNowMs)
@@ -1039,8 +1040,8 @@ class ScreenMonitorService : Service() {
 
         // Preserve capture and decision timestamps, but publish only after the main
         // thread has applied the updated overlay text and colour. This measures the
-        // time RED reaches the UI state instead of treating frame capture or worker
-        // processing as the moment the warning became visible.
+        // UI-state update instead of treating frame capture or worker processing as
+        // the time the warning reached the app's UI.
         val processedAt=eventProcessedAtElapsedMs ?: SystemClock.elapsedRealtime()
         val eventAt=eventElapsedMs ?: processedAt
         val recordedRounds=store.all().size
@@ -1053,7 +1054,7 @@ class ScreenMonitorService : Service() {
                 IndicatorPhase.GREEN -> 0xFF2E7D32.toInt()
                 IndicatorPhase.BLACK -> 0xE6202124.toInt()
             })
-            val displayedAt=SystemClock.elapsedRealtime()
+            val uiUpdatedAt=SystemClock.elapsedRealtime()
             sendBroadcast(
                 Intent(ACTION_STATUS)
                     .putExtra(EXTRA_STATUS,status)
@@ -1064,7 +1065,7 @@ class ScreenMonitorService : Service() {
                     .putExtra(EXTRA_EVENT_PROCESSED_ELAPSED_MS,processedAt)
                     .putExtra(EXTRA_EVENT_QUEUE_DELAY_MS,eventQueueDelayMs)
                     .putExtra(EXTRA_EVENT_PROCESSING_MS,eventProcessingMs)
-                    .putExtra(EXTRA_EVENT_DISPLAYED_ELAPSED_MS,displayedAt)
+                    .putExtra(EXTRA_EVENT_UI_UPDATED_ELAPSED_MS,uiUpdatedAt)
             )
         }
     }

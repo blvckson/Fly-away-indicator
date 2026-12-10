@@ -37,7 +37,7 @@ class IndicatorWarningReplayTest {
         val atMs: Long,
         val processedAtMs: Long,
         /** Main-thread timestamp taken after the visible overlay has been updated. */
-        val displayedAtMs: Long,
+        val uiUpdatedAtMs: Long,
         val observedAtMs: Long,
         val queueDelayMs: Long,
         val processingMs: Long
@@ -84,8 +84,8 @@ class IndicatorWarningReplayTest {
         timingReport.writeText(
             "round,duration_ms,signal_at_ms,warning_capture_elapsed_ms," +
                 "warning_processed_elapsed_ms,warning_displayed_elapsed_ms,warning_observed_elapsed_ms," +
-                "signal_delay_ms,visible_signal_delay_ms,round_elapsed_ms,warning_lead_ms," +
-                "visible_round_elapsed_ms,visible_warning_lead_ms,ui_update_delay_ms," +
+                "signal_delay_ms,ui_signal_delay_ms,round_elapsed_ms,warning_lead_ms," +
+                "ui_round_elapsed_ms,ui_warning_lead_ms,ui_update_delay_ms," +
                 "queue_delay_ms,analysis_ms,capture_to_decision_ms,broadcast_delivery_ms," +
                 "capture_to_observed_ms\n"
         )
@@ -189,8 +189,8 @@ class IndicatorWarningReplayTest {
                         processedAtMs = intent.getLongExtra(
                             ScreenMonitorService.EXTRA_EVENT_PROCESSED_ELAPSED_MS, observedAtMs
                         ),
-                        displayedAtMs = intent.getLongExtra(
-                            ScreenMonitorService.EXTRA_EVENT_DISPLAYED_ELAPSED_MS, observedAtMs
+                        uiUpdatedAtMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_UI_UPDATED_ELAPSED_MS, observedAtMs
                         ),
                         observedAtMs = observedAtMs,
                         queueDelayMs = intent.getLongExtra(
@@ -429,15 +429,15 @@ class IndicatorWarningReplayTest {
                 val measuredSignalDelay = redEvent!!.atMs - (roundStartAt + roundCase.signalAtMs)
                 val measuredRoundElapsed = redEvent.atMs - roundStartAt
                 val warningLeadTime = roundCase.durationMs - measuredRoundElapsed
-                val visibleSignalDelay = redEvent.displayedAtMs - (roundStartAt + roundCase.signalAtMs)
-                val visibleRoundElapsed = redEvent.displayedAtMs - roundStartAt
-                val visibleWarningLeadTime = roundCase.durationMs - visibleRoundElapsed
+                val uiSignalDelay = redEvent.uiUpdatedAtMs - (roundStartAt + roundCase.signalAtMs)
+                val uiRoundElapsed = redEvent.uiUpdatedAtMs - roundStartAt
+                val uiWarningLeadTime = roundCase.durationMs - uiRoundElapsed
                 val uiUpdateDelayMs =
-                    (redEvent.displayedAtMs - redEvent.processedAtMs).coerceAtLeast(0L)
+                    (redEvent.uiUpdatedAtMs - redEvent.processedAtMs).coerceAtLeast(0L)
                 val captureToDecisionLatencyMs =
                     (redEvent.processedAtMs - redEvent.atMs).coerceAtLeast(0L)
                 val broadcastDeliveryLatencyMs =
-                    (redEvent.observedAtMs - redEvent.displayedAtMs).coerceAtLeast(0L)
+                    (redEvent.observedAtMs - redEvent.uiUpdatedAtMs).coerceAtLeast(0L)
                 val captureToObservedLatencyMs =
                     (redEvent.observedAtMs - redEvent.atMs).coerceAtLeast(0L)
 
@@ -453,14 +453,14 @@ class IndicatorWarningReplayTest {
                         roundCase.signalAtMs,
                         redEvent.atMs,
                         redEvent.processedAtMs,
-                        redEvent.displayedAtMs,
+                        redEvent.uiUpdatedAtMs,
                         redEvent.observedAtMs,
                         measuredSignalDelay,
-                        visibleSignalDelay,
+                        uiSignalDelay,
                         measuredRoundElapsed,
                         warningLeadTime,
-                        visibleRoundElapsed,
-                        visibleWarningLeadTime,
+                        uiRoundElapsed,
+                        uiWarningLeadTime,
                         uiUpdateDelayMs,
                         redEvent.queueDelayMs,
                         redEvent.processingMs,
@@ -494,13 +494,13 @@ class IndicatorWarningReplayTest {
                 )
                 assertTrue(
                     "${roundCase.name}: RED was displayed too late after the injected pre-fly signal. " +
-                        "visibleSignalDelay=${visibleSignalDelay}ms",
-                    visibleSignalDelay >= 0L && visibleSignalDelay <= 4_500L
+                        "uiSignalDelay=${uiSignalDelay}ms",
+                    uiSignalDelay >= 0L && uiSignalDelay <= 4_500L
                 )
                 assertTrue(
-                    "${roundCase.name}: visible RED did not precede fly-away by at least 500ms. " +
-                        "visibleLead=${visibleWarningLeadTime}ms",
-                    visibleWarningLeadTime >= 500L
+                    "${roundCase.name}: UI-updated RED did not precede fly-away by at least 500ms. " +
+                        "uiLead=${uiWarningLeadTime}ms",
+                    uiWarningLeadTime >= 500L
                 )
 
                 val greenAgain = awaitStatus(
@@ -624,8 +624,8 @@ class IndicatorWarningReplayTest {
                         " signalDelayMs=${measuredSignalDelay}" +
                         " redAtRoundMs=${measuredRoundElapsed}" +
                         " warningLeadMs=${warningLeadTime}" +
-                        " visibleSignalDelayMs=${visibleSignalDelay}" +
-                        " visibleLeadMs=${visibleWarningLeadTime}" +
+                        " uiSignalDelayMs=${uiSignalDelay}" +
+                        " uiLeadMs=${uiWarningLeadTime}" +
                         " uiUpdateDelayMs=${uiUpdateDelayMs}" +
                         " captureToDecisionMs=${captureToDecisionLatencyMs}" +
                         " queueDelayMs=${redEvent.queueDelayMs}" +

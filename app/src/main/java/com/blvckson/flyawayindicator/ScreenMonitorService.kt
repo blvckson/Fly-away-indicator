@@ -484,8 +484,11 @@ class ScreenMonitorService : Service() {
             lastPlaneX=Float.NaN
             lastPlaneY=Float.NaN
             // Keep the positively identified Aviator screen session latched.
-            // Only aircraft motion/live-frame history is per-round.
-            detector.resetRoundTracking()
+            // A verified fast restart already includes the new aircraft frame, so
+            // clear only its previous motion baseline and retain live confirmation.
+            // For an OCR/absence-confirmed end, fully reset round tracking as before.
+            if(inferredRoundRestart) detector.resetRoundMotionBaseline()
+            else detector.resetRoundTracking()
             multiplierBehaviourTracker.reset()
         }
         val roundElapsedMs=if(indicatorRoundStartedAtMs>0L)

@@ -106,6 +106,12 @@ class ScreenMonitorService : Service() {
     private var indicatorEndCooldownUntil=0L
     private var indicatorEndLatched=false
     private var indicatorRoundHadActivity=false
+    // Plane tracking used only by the live indicator. It is isolated from the
+    // legacy round-recording tracker so a new round cannot inherit its motion.
+    private var indicatorLastPlaneX=Float.NaN
+    private var indicatorLastPlaneY=Float.NaN
+    private var indicatorPlaneMove=0.0
+    private var indicatorPlaneMissingFrames=0
 
     override fun onCreate(){
         super.onCreate()
@@ -179,9 +185,8 @@ class ScreenMonitorService : Service() {
         val change=lastFrame?.let{frameDifference(it,frame)} ?: 0.0
         recentChanges.addLast(change)
         while(recentChanges.size>24)recentChanges.removeFirst()
-        indicatorChanges.addLast(change)
-        while(indicatorChanges.size>36)indicatorChanges.removeFirst()
 
+        // Keep the existing recorder's tracking separate from the live indicator.
         if(!state.planeX.isNaN() && !state.planeY.isNaN()){
             missing=0
             if(!lastPlaneX.isNaN()){
@@ -199,133 +204,154 @@ class ScreenMonitorService : Service() {
             state.planeScore >= 0.08 &&
             state.multiplierVisualScore >= 0.07
 
-        // Start/end the colour detector independently from video recording.
-        // Do not let low-threshold movement alone trigger the pre-fly-away warning.
+        // End the current indicator cycle on OCR confirmation, regardless of
+        // whether the optional round recorder is running.
         val endConfirmed=textVerifier.isEndConfirmed()
         val nowMs=System.currentTimeMillis()
         if(!endConfirmed) indicatorEndLatched=false
         if(endConfirmed){
-            // End markers can remain visible for several captured frames. Clear the
-            // warning once, then block re-arming until the end screen has passed.
-            indicatorRoundActive=false
-            indicatorLiveHits=0
-            indicatorMisses=0
-            indicatorPreScore=0.0
-            indicatorPreHold=0
-            indicatorPreDetected=false
-            indicatorFrames=0
-            indicatorBaselineScore=0.0
-            indicatorRoundHadActivity=false
-            indicatorBaseline.clear()
-            indicatorChanges.clear()
-            // Latch the end marker once. The OCR verifier can hold an end result
-            // briefly, so extending a long cooldown on every frame can skip the
-            // next short round entirely.
+            resetIndicatorRoundState()
+            detector.reset()
             if(!indicatorEndLatched){
                 indicatorEndCooldownUntil=nowMs+350L
                 indicatorEndLatched=true
             }
             publish("WAITING FOR NEXT ROUND",false,
                 "Round-end marker detected. Indicator reset; waiting for fresh live-round evidence.")
-        }else if(visualLive){
-            indicatorLiveHits=(indicatorLiveHits+1).coerceAtMost(5)
-            indicatorMisses=0
-            if(!indicatorRoundActive && nowMs>=indicatorEndCooldownUntil && indicatorLiveHits>=2){
-                // Every round starts with a fresh baseline and a green indicator.
-                indicatorRoundActive=true
-                indicatorPreScore=0.0
-                indicatorPreHold=0
-                indicatorPreDetected=false
-                indicatorFrames=0
-                indicatorBaselineScore=0.0
-                indicatorRoundHadActivity=false
-                indicatorBaseline.clear()
-                indicatorChanges.clear()
-                recentChanges.clear()
-                lastMove=0.0
-                lastPlaneX=Float.NaN
-                lastPlaneY=Float.NaN
-            }
         }else{
-            indicatorLiveHits=0
-            if(indicatorRoundActive) indicatorMisses=(indicatorMisses+1).coerceAtMost(24)
-        }
+            // Detect a new flight even when OCR misses FLEW AWAY and the next
+            // round starts before the old 18-frame missing-evidence fallback.
+            // A reacquired aircraft must move back toward the opening flight area;
+            // a normal forward-moving aircraft after a brief detector dropout is
+            // not enough to split the round.
+            val previousPlaneX=indicatorLastPlaneX
+            val previousPlaneY=indicatorLastPlaneY
+            val gapFramesBeforeLive=max(indicatorMisses,indicatorPlaneMissingFrames)
+            val currentInOpeningRegion=planePresent &&
+                state.planeX <= w*0.62f && state.planeY >= h*0.22f
+            val previousInLateRegion=!previousPlaneX.isNaN() && !previousPlaneY.isNaN() &&
+                (previousPlaneX >= w*0.78f || previousPlaneY <= h*0.20f)
+            val planeDistance=if(!previousPlaneX.isNaN() && !previousPlaneY.isNaN() && planePresent){
+                sqrt((state.planeX-previousPlaneX)*(state.planeX-previousPlaneX)+
+                    (state.planeY-previousPlaneY)*(state.planeY-previousPlaneY))
+            }else 0.0
+            val movedBackTowardStart=!previousPlaneX.isNaN() && !previousPlaneY.isNaN() &&
+                ((previousPlaneX-state.planeX) >= w*0.08f ||
+                    (state.planeY-previousPlaneY) >= h*0.05f)
+            val trajectoryRestart=planePresent && currentInOpeningRegion &&
+                planeDistance >= w*0.10f &&
+                (previousInLateRegion || movedBackTowardStart)
+            val visualReset=central >= 0.08 || change >= 0.07
+            val inferredNewRound=indicatorRoundActive && visualLive &&
+                gapFramesBeforeLive >= 3 && trajectoryRestart && visualReset
+            val longGapRestart=indicatorRoundActive && visualLive &&
+                gapFramesBeforeLive >= 10 && currentInOpeningRegion && visualReset
+            val newRoundDetected=inferredNewRound || longGapRestart
 
-        if(indicatorRoundActive){
-            indicatorFrames++
-            // Use this round's own change history. A global history lets the
-            // previous round distort the trend and can leave the indicator green.
-            val indicatorTrend=changeTrend(indicatorChanges)
-            val planeEvidence=state.planeScore>=0.08
-            val trendEvidence=indicatorTrend>=0.54
-            val visualEvidence=central>=0.08
-            val movementEvidence=lastMove>=0.07
-            val candidate=(indicatorTrend*0.36+central*0.24+
-                state.planeScore.coerceIn(0.0,1.0)*0.18+
-                lastMove.coerceIn(0.0,1.0)*0.22).coerceIn(0.0,1.0)
-
-            // Establish a short early-round baseline, then detect a sustained
-            // relative rise. This avoids fixed odds/time cut-offs and keeps the
-            // same rule usable for short, medium and long rounds.
-            if(indicatorFrames<=5){
-                indicatorBaseline.addLast(candidate)
-                indicatorBaselineScore=indicatorBaseline.average()
-            }
-            val baselineReady=indicatorFrames>5 && indicatorBaseline.isNotEmpty()
-            val aboveRoundBaseline=baselineReady &&
-                candidate>=max(0.18,indicatorBaselineScore*1.10) &&
-                candidate-indicatorBaselineScore>=0.015
-            indicatorPreScore=indicatorPreScore*0.55+candidate*0.45
-
-            val evidenceCount=(if(trendEvidence)1 else 0)+(if(visualEvidence)1 else 0)+
-                (if(planeEvidence)1 else 0)+(if(movementEvidence)1 else 0)
-            val pairedEvidence=(trendEvidence && (visualEvidence || movementEvidence || planeEvidence)) ||
-                (visualEvidence && movementEvidence) || (movementEvidence && planeEvidence)
-            // Position alone is not a pre-fly signal: the plane can reach the upper/right
-            // area early in a very long round. Require a meaningful surge above this
-            // round's own opening baseline plus corroborating movement/visual evidence.
-            val baselineRise = candidate - indicatorBaselineScore
-            val strongVisualSurge = indicatorTrend >= 0.64 &&
-                baselineRise >= 0.055 &&
-                candidate >= max(0.25, indicatorBaselineScore * 1.40)
-            val lateFlightRegion = planePresent &&
-                (state.planeX >= w * 0.78f || state.planeY <= h * 0.20f)
-            // Short rounds can end before the plane reaches the late-flight region;
-            // allow only a sharper, multi-signal surge in that case.
-            val strongShortRoundSignal = indicatorFrames >= 4 &&
-                indicatorTrend >= 0.78 &&
-                candidate >= max(0.34, indicatorBaselineScore + 0.10) &&
-                evidenceCount >= 3 && pairedEvidence
-            val preEvidence = strongVisualSurge &&
-                indicatorPreScore >= 0.25 &&
-                evidenceCount >= 2 && pairedEvidence &&
-                ((lateFlightRegion && (lastMove >= 0.075 || central >= 0.12)) ||
-                    strongShortRoundSignal)
-            if(preEvidence){
-                indicatorRoundHadActivity=true
-                indicatorPreHold=(indicatorPreHold+1).coerceAtMost(7)
-            }else{
-                indicatorPreHold=max(0,indicatorPreHold-1)
-            }
-            // Require a sustained late-stage signal; don't flash red on one noisy frame.
-            if(indicatorPreHold>=3) indicatorPreDetected=true
-
-            // End screens can be missed by OCR. A sustained loss of live-game
-            // evidence ends this indicator cycle and guarantees a clean next round.
-            if(indicatorMisses>=18){
-                indicatorRoundActive=false
-                indicatorLiveHits=0
+            if(visualLive){
+                val confirmedHits=(indicatorLiveHits+1).coerceAtMost(5)
                 indicatorMisses=0
-                indicatorPreScore=0.0
-                indicatorPreHold=0
-                indicatorPreDetected=false
-                indicatorFrames=0
-                indicatorBaselineScore=0.0
-                indicatorRoundHadActivity=false
-                indicatorBaseline.clear()
-                indicatorChanges.clear()
-                publish("WAITING FOR NEXT ROUND",false,
-                    "Live-round evidence ended. Indicator reset and ready for the next round.")
+                if(newRoundDetected){
+                    resetIndicatorRoundState()
+                    indicatorRoundActive=true
+                    indicatorLiveHits=confirmedHits
+                    publish("ROUND VISUAL MONITORING — GREEN",false,
+                        "New flight trajectory detected. Previous-round indicator history cleared.")
+                }else{
+                    indicatorLiveHits=confirmedHits
+                    if(!indicatorRoundActive && nowMs>=indicatorEndCooldownUntil && indicatorLiveHits>=2){
+                        val hits=indicatorLiveHits
+                        resetIndicatorRoundState()
+                        indicatorRoundActive=true
+                        indicatorLiveHits=hits
+                    }
+                }
+
+                if(indicatorRoundActive && planePresent){
+                    if(!indicatorLastPlaneX.isNaN() && !indicatorLastPlaneY.isNaN()){
+                        val d=sqrt((state.planeX-indicatorLastPlaneX)*(state.planeX-indicatorLastPlaneX)+
+                            (state.planeY-indicatorLastPlaneY)*(state.planeY-indicatorLastPlaneY))
+                        indicatorPlaneMove=(indicatorPlaneMove*0.65+
+                            (d/(w*0.08)).coerceIn(0.0,1.0)*0.35)
+                    }else{
+                        indicatorPlaneMove=0.0
+                    }
+                    indicatorLastPlaneX=state.planeX
+                    indicatorLastPlaneY=state.planeY
+                    indicatorPlaneMissingFrames=0
+                }
+            }else{
+                indicatorLiveHits=0
+                if(indicatorRoundActive){
+                    indicatorMisses=(indicatorMisses+1).coerceAtMost(24)
+                    if(planePresent) indicatorPlaneMissingFrames=0
+                    else indicatorPlaneMissingFrames=(indicatorPlaneMissingFrames+1).coerceAtMost(24)
+
+                    // Fallback for rounds whose end marker and trajectory reset
+                    // were both missed. Reset every indicator-owned value together.
+                    if(indicatorMisses>=18){
+                        resetIndicatorRoundState()
+                        detector.reset()
+                        publish("WAITING FOR NEXT ROUND",false,
+                            "Live-round evidence ended. Indicator reset and ready for the next round.")
+                    }
+                }
+            }
+
+            // Only confirmed live-round frames enter the trend and baseline. Waiting
+            // frames and frames from a preceding round must never influence this score.
+            if(indicatorRoundActive && visualLive){
+                indicatorChanges.addLast(change)
+                while(indicatorChanges.size>36)indicatorChanges.removeFirst()
+                indicatorFrames++
+
+                val indicatorTrend=changeTrend(indicatorChanges)
+                val planeEvidence=state.planeScore>=0.08
+                val trendEvidence=indicatorTrend>=0.54
+                val visualEvidence=central>=0.08
+                val movementEvidence=indicatorPlaneMove>=0.07
+                val candidate=(indicatorTrend*0.36+central*0.24+
+                    state.planeScore.coerceIn(0.0,1.0)*0.18+
+                    indicatorPlaneMove.coerceIn(0.0,1.0)*0.22).coerceIn(0.0,1.0)
+
+                // Establish a short baseline from this round's first five confirmed
+                // live frames. No previous-round or between-round frames are included.
+                if(indicatorFrames<=5){
+                    indicatorBaseline.addLast(candidate)
+                    indicatorBaselineScore=indicatorBaseline.average()
+                }
+                val baselineReady=indicatorFrames>5 && indicatorBaseline.isNotEmpty()
+                val aboveRoundBaseline=baselineReady &&
+                    candidate>=max(0.18,indicatorBaselineScore*1.10) &&
+                    candidate-indicatorBaselineScore>=0.015
+                indicatorPreScore=indicatorPreScore*0.55+candidate*0.45
+
+                val evidenceCount=(if(trendEvidence)1 else 0)+(if(visualEvidence)1 else 0)+
+                    (if(planeEvidence)1 else 0)+(if(movementEvidence)1 else 0)
+                val pairedEvidence=(trendEvidence && (visualEvidence || movementEvidence || planeEvidence)) ||
+                    (visualEvidence && movementEvidence) || (movementEvidence && planeEvidence)
+                val baselineRise = candidate - indicatorBaselineScore
+                val strongVisualSurge = indicatorTrend >= 0.64 &&
+                    baselineRise >= 0.055 &&
+                    candidate >= max(0.25, indicatorBaselineScore * 1.40)
+                val lateFlightRegion = planePresent &&
+                    (state.planeX >= w * 0.78f || state.planeY <= h * 0.20f)
+                val strongShortRoundSignal = indicatorFrames >= 4 &&
+                    indicatorTrend >= 0.78 &&
+                    candidate >= max(0.34, indicatorBaselineScore + 0.10) &&
+                    evidenceCount >= 3 && pairedEvidence
+                val preEvidence = strongVisualSurge &&
+                    indicatorPreScore >= 0.25 &&
+                    evidenceCount >= 2 && pairedEvidence &&
+                    ((lateFlightRegion && (indicatorPlaneMove >= 0.075 || central >= 0.12)) ||
+                        strongShortRoundSignal)
+                if(preEvidence){
+                    indicatorRoundHadActivity=true
+                    indicatorPreHold=(indicatorPreHold+1).coerceAtMost(7)
+                }else{
+                    indicatorPreHold=max(0,indicatorPreHold-1)
+                }
+                if(indicatorPreHold>=3) indicatorPreDetected=true
             }
         }
 
@@ -388,6 +414,24 @@ class ScreenMonitorService : Service() {
 
         lastFrame?.recycle()
         lastFrame=Bitmap.createBitmap(frame)
+    }
+
+    private fun resetIndicatorRoundState(){
+        indicatorRoundActive=false
+        indicatorLiveHits=0
+        indicatorMisses=0
+        indicatorPreScore=0.0
+        indicatorPreHold=0
+        indicatorPreDetected=false
+        indicatorFrames=0
+        indicatorBaselineScore=0.0
+        indicatorRoundHadActivity=false
+        indicatorBaseline.clear()
+        indicatorChanges.clear()
+        indicatorLastPlaneX=Float.NaN
+        indicatorLastPlaneY=Float.NaN
+        indicatorPlaneMove=0.0
+        indicatorPlaneMissingFrames=0
     }
 
     private fun startRound(w:Int,h:Int,density:Int){

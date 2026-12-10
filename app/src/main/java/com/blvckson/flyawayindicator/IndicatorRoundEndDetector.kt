@@ -24,7 +24,6 @@ internal class IndicatorRoundEndDetector(
     private var planeSeenInRound = false
     private var planeMissingSinceMs = 0L
     private var lastTextObservedAtMs = 0L
-    private var lastBetReadyObservedAtMs = 0L
     private var betReadyTextSamples = 0
 
     private var roundStartX = Float.NaN
@@ -59,7 +58,6 @@ internal class IndicatorRoundEndDetector(
         planeSeenInRound = false
         planeMissingSinceMs = 0L
         lastTextObservedAtMs = 0L
-        lastBetReadyObservedAtMs = 0L
         betReadyTextSamples = 0
         roundStartX = Float.NaN
         roundStartY = Float.NaN
@@ -117,11 +115,9 @@ internal class IndicatorRoundEndDetector(
             if (isBetReadyEvidence(evidence) && isTextFresh(nowWallMs, evidence)) {
                 betReadyTextSamples =
                     (betReadyTextSamples + 1).coerceAtMost(requiredBetReadyTextSamples + 1)
-                lastBetReadyObservedAtMs = evidence.observedAtMillis
             } else {
                 betReadyTextSamples = 0
-                lastBetReadyObservedAtMs = 0L
-            }
+                    }
         }
 
         if (planePresent) {
@@ -151,8 +147,7 @@ internal class IndicatorRoundEndDetector(
                     clearRestartCandidate()
                     planeMissingSinceMs = 0L
                     betReadyTextSamples = 0
-                    lastBetReadyObservedAtMs = 0L
-                    planeSeenInRound = true
+                                planeSeenInRound = true
                     updatePlanePosition(planeX, planeY, frameWidth, frameHeight)
                     return false
                 }
@@ -172,8 +167,7 @@ internal class IndicatorRoundEndDetector(
                 // detector miss, not proof of a new flight.
                 planeMissingSinceMs = 0L
                 betReadyTextSamples = 0
-                lastBetReadyObservedAtMs = 0L
-            }
+                    }
 
             clearRestartCandidate()
             planeSeenInRound = true

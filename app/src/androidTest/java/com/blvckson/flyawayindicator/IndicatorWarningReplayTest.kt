@@ -36,7 +36,7 @@ class IndicatorWarningReplayTest {
         /** Capture-clock timestamp for the frame that caused the status transition. */
         val atMs: Long,
         val processedAtMs: Long,
-        /** Main-thread timestamp taken after the visible overlay has been updated. */
+        /** Main-thread timestamp taken after the app UI state has been updated. */
         val uiUpdatedAtMs: Long,
         val observedAtMs: Long,
         val queueDelayMs: Long,
@@ -83,7 +83,7 @@ class IndicatorWarningReplayTest {
         val timingSummaryReport = File(timingReportDirectory, "warning-timing-summary.txt")
         timingReport.writeText(
             "round,duration_ms,signal_at_ms,warning_capture_elapsed_ms," +
-                "warning_processed_elapsed_ms,warning_displayed_elapsed_ms,warning_observed_elapsed_ms," +
+                "warning_processed_elapsed_ms,warning_ui_updated_elapsed_ms,warning_observed_elapsed_ms," +
                 "signal_delay_ms,ui_signal_delay_ms,round_elapsed_ms,warning_lead_ms," +
                 "ui_round_elapsed_ms,ui_warning_lead_ms,ui_update_delay_ms," +
                 "queue_delay_ms,analysis_ms,capture_to_decision_ms,broadcast_delivery_ms," +
@@ -493,7 +493,7 @@ class IndicatorWarningReplayTest {
                     uiUpdateDelayMs <= 1_000L
                 )
                 assertTrue(
-                    "${roundCase.name}: RED was displayed too late after the injected pre-fly signal. " +
+                    "${roundCase.name}: the UI warning state was updated too late after the injected pre-fly signal. " +
                         "uiSignalDelay=${uiSignalDelay}ms",
                     uiSignalDelay >= 0L && uiSignalDelay <= 4_500L
                 )

@@ -487,9 +487,15 @@ class ScreenMonitorService : Service() {
             // A verified fast restart already includes the new aircraft frame, so
             // clear only its previous motion baseline and retain live confirmation.
             // For an OCR/absence-confirmed end, fully reset round tracking as before.
-            if(inferredRoundRestart) detector.resetRoundMotionBaseline()
-            else detector.resetRoundTracking()
-            multiplierBehaviourTracker.reset()
+            if(inferredRoundRestart) {
+                detector.resetRoundMotionBaseline()
+                // The current restart frame has already refreshed the multiplier
+                // appearance. Keep those fresh samples so the new flight can be
+                // accepted immediately; startRoundBaseline() reanchors them below.
+            } else {
+                detector.resetRoundTracking()
+                multiplierBehaviourTracker.reset()
+            }
         }
         val roundElapsedMs=if(indicatorRoundStartedAtMs>0L)
             (phaseNowMs-indicatorRoundStartedAtMs).coerceAtLeast(0L) else 0L

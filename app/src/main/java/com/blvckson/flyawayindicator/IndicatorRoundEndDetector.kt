@@ -6,11 +6,11 @@ import kotlin.math.sqrt
  * Confirms the end of a round when the explicit "FLEW AWAY" OCR event was missed.
  *
  * Normal fallback: the aircraft is absent for 2.4 seconds and fresh OCR confirms
- * the bet-ready result layout twice. Fast-transition fallback: if a new aircraft
- * appears back at this round's opening position after a meaningful flight, a
- * short absence and two fresh bet-ready observations, it confirms the boundary
- * immediately. This prevents the old round clock and baseline leaking into the
- * next flight when the inter-round gap is shorter than 2.4 seconds.
+ * the bet-ready result layout twice. Fast-transition fallback: a returning aircraft
+ * must match the next-round opening geometry for two consecutive observations and
+ * remain absent from the previous flight for at least 500 ms. The first candidate
+ * frame is retained while confirmation is pending; it must not clear the previous
+ * round's absence timer or its motion reference before the boundary is decided.
  */
 internal class IndicatorRoundEndDetector(
     private val requiredPlaneAbsenceMs: Long = 2_400L,
@@ -34,6 +34,15 @@ internal class IndicatorRoundEndDetector(
     private var screenWidth = 0
     private var screenHeight = 0
     private var maximumFlightProgress = 0.0
+    private var restartCandidateFrames = 0
+    private var restartCandidateLastX = Float.NaN
+    private var restartCandidateLastY = Float.NaN
+    private var restartCandidateLastAtMs = 0L
+
+    private val requiredRestartCandidateFrames = 2
+    private val maximumRestartCandidateOpeningDistance =
+        (maximumReturnToOpeningDistance + 0.12).coerceAtMost(0.25)
+    private val maximumRestartCandidateStepDistance = 0.14
 
     init {
         require(requiredPlaneAbsenceMs >= 1L)
@@ -59,6 +68,7 @@ internal class IndicatorRoundEndDetector(
         screenWidth = 0
         screenHeight = 0
         maximumFlightProgress = 0.0
+        clearRestartCandidate()
     }
 
     /** Seed identity and the opening aircraft position from the accepted live frame. */
@@ -100,14 +110,6 @@ internal class IndicatorRoundEndDetector(
         frameWidth: Int = screenWidth,
         frameHeight: Int = screenHeight
     ): Boolean {
-        // Check the new-aircraft geometry before clearing the preceding aircraft's
-        // absence timer or consuming a fresh CASH OUT sample from the new round.
-        if (planePresent && planeMissingSinceMs > 0L &&
-            isQuickNewRoundRestart(nowElapsedMs, nowWallMs, planeX, planeY, frameWidth, frameHeight)
-        ) {
-            return true
-        }
-
         // Only strictly newer OCR results count. A delayed callback or repeatedly
         // reused cached frame cannot manufacture multiple result-screen samples.
         if (evidence.observedAtMillis > lastTextObservedAtMs) {
@@ -124,14 +126,63 @@ internal class IndicatorRoundEndDetector(
 
         if (planePresent) {
             if (planeMissingSinceMs > 0L) {
+                // Keep the preceding flight's absence clock and last aircraft
+                // position until a possible new aircraft survives the restart gate.
+                if (restartCandidateFrames > 0) {
+                    if (isRestartCandidateContinuation(
+                            nowElapsedMs, planeX, planeY, frameWidth, frameHeight
+                        )
+                    ) {
+                        restartCandidateFrames++
+                        restartCandidateLastX = planeX
+                        restartCandidateLastY = planeY
+                        restartCandidateLastAtMs = nowElapsedMs
+                        if (restartCandidateFrames >= requiredRestartCandidateFrames &&
+                            nowElapsedMs >= planeMissingSinceMs &&
+                            nowElapsedMs - planeMissingSinceMs >= minimumRestartAbsenceMs
+                        ) {
+                            return true
+                        }
+                        return false
+                    }
+
+                    // The candidate failed continuity. This was ordinary visual
+                    // reacquisition, so cancel the old round-end timer as before.
+                    clearRestartCandidate()
+                    planeMissingSinceMs = 0L
+                    betReadyTextSamples = 0
+                    lastBetReadyObservedAtMs = 0L
+                    planeSeenInRound = true
+                    updatePlanePosition(planeX, planeY, frameWidth, frameHeight)
+                    return false
+                }
+
+                if (isRestartStartFrame(
+                        nowElapsedMs, planeX, planeY, frameWidth, frameHeight
+                    )
+                ) {
+                    restartCandidateFrames = 1
+                    restartCandidateLastX = planeX
+                    restartCandidateLastY = planeY
+                    restartCandidateLastAtMs = nowElapsedMs
+                    return false
+                }
+
+                // A plane returning away from the opening position is a temporary
+                // detector miss, not proof of a new flight.
                 planeMissingSinceMs = 0L
                 betReadyTextSamples = 0
                 lastBetReadyObservedAtMs = 0L
             }
+
+            clearRestartCandidate()
             planeSeenInRound = true
             updatePlanePosition(planeX, planeY, frameWidth, frameHeight)
-        } else if (planeSeenInRound && planeMissingSinceMs == 0L) {
-            planeMissingSinceMs = nowElapsedMs
+        } else {
+            clearRestartCandidate()
+            if (planeSeenInRound && planeMissingSinceMs == 0L) {
+                planeMissingSinceMs = nowElapsedMs
+            }
         }
         return false
     }
@@ -148,37 +199,30 @@ internal class IndicatorRoundEndDetector(
         evidence: AviatorTextEvidence
     ): Boolean =
         planeSeenInRound &&
+            restartCandidateFrames == 0 &&
             planeMissingSinceMs > 0L &&
             nowElapsedMs - planeMissingSinceMs >= requiredPlaneAbsenceMs &&
             betReadyTextSamples >= requiredBetReadyTextSamples &&
             isBetReadyEvidence(evidence) &&
             isTextFresh(nowWallMs, evidence)
 
-    private fun isQuickNewRoundRestart(
+    private fun isRestartStartFrame(
         nowElapsedMs: Long,
-        nowWallMs: Long,
         planeX: Float,
         planeY: Float,
         frameWidth: Int,
         frameHeight: Int
     ): Boolean {
-        if (!planeSeenInRound || !planeX.isFinite() || !planeY.isFinite() ||
-            !roundStartX.isFinite() || !roundStartY.isFinite()
-        ) return false
-
-        val absentForMs = nowElapsedMs - planeMissingSinceMs
-        if (absentForMs < minimumRestartAbsenceMs) return false
-        if (betReadyTextSamples < requiredBetReadyTextSamples ||
-            lastBetReadyObservedAtMs <= 0L ||
-            nowWallMs < lastBetReadyObservedAtMs ||
-            nowWallMs - lastBetReadyObservedAtMs > maximumTextAgeMs
+        if (!planeSeenInRound || planeMissingSinceMs <= 0L ||
+            nowElapsedMs < planeMissingSinceMs ||
+            !planeX.isFinite() || !planeY.isFinite() ||
+            !roundStartX.isFinite() || !roundStartY.isFinite() ||
+            !lastPlaneX.isFinite() || !lastPlaneY.isFinite()
         ) return false
 
         val width = if (frameWidth > 0) frameWidth else screenWidth
         val height = if (frameHeight > 0) frameHeight else screenHeight
-        if (width <= 0 || height <= 0 || !lastPlaneX.isFinite() || !lastPlaneY.isFinite()) {
-            return false
-        }
+        if (width <= 0 || height <= 0) return false
 
         val diagonal = sqrt(width.toDouble() * width + height.toDouble() * height)
             .coerceAtLeast(1.0)
@@ -189,6 +233,42 @@ internal class IndicatorRoundEndDetector(
         return maxOf(maximumFlightProgress, progress) >= minimumFlightProgress &&
             returnedDistance <= maximumReturnToOpeningDistance &&
             restartDisplacement >= minimumRestartDisplacement
+    }
+
+    /** The returning aircraft must remain near the opening region across frames. */
+    private fun isRestartCandidateContinuation(
+        nowElapsedMs: Long,
+        planeX: Float,
+        planeY: Float,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Boolean {
+        if (nowElapsedMs <= restartCandidateLastAtMs ||
+            !planeX.isFinite() || !planeY.isFinite() ||
+            !restartCandidateLastX.isFinite() || !restartCandidateLastY.isFinite() ||
+            !roundStartX.isFinite() || !roundStartY.isFinite()
+        ) return false
+
+        val width = if (frameWidth > 0) frameWidth else screenWidth
+        val height = if (frameHeight > 0) frameHeight else screenHeight
+        if (width <= 0 || height <= 0) return false
+
+        val diagonal = sqrt(width.toDouble() * width + height.toDouble() * height)
+            .coerceAtLeast(1.0)
+        val distanceFromOpening =
+            normalizedDistance(roundStartX, roundStartY, planeX, planeY, diagonal)
+        val movementSinceCandidate =
+            normalizedDistance(restartCandidateLastX, restartCandidateLastY, planeX, planeY, diagonal)
+
+        return distanceFromOpening <= maximumRestartCandidateOpeningDistance &&
+            movementSinceCandidate <= maximumRestartCandidateStepDistance
+    }
+
+    private fun clearRestartCandidate() {
+        restartCandidateFrames = 0
+        restartCandidateLastX = Float.NaN
+        restartCandidateLastY = Float.NaN
+        restartCandidateLastAtMs = 0L
     }
 
     private fun updatePlanePosition(x: Float, y: Float, width: Int, height: Int) {

@@ -36,6 +36,8 @@ class IndicatorWarningReplayTest {
         /** Capture-clock timestamp for the frame that caused the status transition. */
         val atMs: Long,
         val processedAtMs: Long,
+        /** Main-thread timestamp taken after the visible overlay has been updated. */
+        val displayedAtMs: Long,
         val observedAtMs: Long,
         val queueDelayMs: Long,
         val processingMs: Long
@@ -74,21 +76,24 @@ class IndicatorWarningReplayTest {
         val replayLifecycleEvents = CopyOnWriteArrayList<String>()
         val overlayHiddenAt = CopyOnWriteArrayList<Long>()
         val roundStartAcks = CopyOnWriteArrayList<Long>()
-        val timingReportDirectory = targetContext.getExternalFilesDir("test-reports")
-            ?: targetContext.filesDir
+        // Internal app storage is reliably accessible to adb run-as on Android 8.1.
+        val timingReportDirectory = File(targetContext.filesDir, "test-reports")
         timingReportDirectory.mkdirs()
         val timingReport = File(timingReportDirectory, "warning-timing.csv")
         val timingSummaryReport = File(timingReportDirectory, "warning-timing-summary.txt")
         timingReport.writeText(
             "round,duration_ms,signal_at_ms,warning_capture_elapsed_ms," +
-                "warning_processed_elapsed_ms,warning_observed_elapsed_ms,signal_delay_ms," +
-                "round_elapsed_ms,warning_lead_ms,queue_delay_ms,analysis_ms," +
-                "capture_to_decision_ms,broadcast_delivery_ms,capture_to_observed_ms\n"
+                "warning_processed_elapsed_ms,warning_displayed_elapsed_ms,warning_observed_elapsed_ms," +
+                "signal_delay_ms,visible_signal_delay_ms,round_elapsed_ms,warning_lead_ms," +
+                "visible_round_elapsed_ms,visible_warning_lead_ms,ui_update_delay_ms," +
+                "queue_delay_ms,analysis_ms,capture_to_decision_ms,broadcast_delivery_ms," +
+                "capture_to_observed_ms\n"
         )
         val signalDelays = mutableListOf<Long>()
         val captureToDecisionLatencies = mutableListOf<Long>()
         val queueDelays = mutableListOf<Long>()
         val analysisDurations = mutableListOf<Long>()
+        val uiUpdateDelays = mutableListOf<Long>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == ScreenMonitorService.ACTION_DEBUG_FRAME) {
@@ -183,6 +188,9 @@ class IndicatorWarningReplayTest {
                         ),
                         processedAtMs = intent.getLongExtra(
                             ScreenMonitorService.EXTRA_EVENT_PROCESSED_ELAPSED_MS, observedAtMs
+                        ),
+                        displayedAtMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_DISPLAYED_ELAPSED_MS, observedAtMs
                         ),
                         observedAtMs = observedAtMs,
                         queueDelayMs = intent.getLongExtra(
@@ -421,10 +429,15 @@ class IndicatorWarningReplayTest {
                 val measuredSignalDelay = redEvent!!.atMs - (roundStartAt + roundCase.signalAtMs)
                 val measuredRoundElapsed = redEvent.atMs - roundStartAt
                 val warningLeadTime = roundCase.durationMs - measuredRoundElapsed
+                val visibleSignalDelay = redEvent.displayedAtMs - (roundStartAt + roundCase.signalAtMs)
+                val visibleRoundElapsed = redEvent.displayedAtMs - roundStartAt
+                val visibleWarningLeadTime = roundCase.durationMs - visibleRoundElapsed
+                val uiUpdateDelayMs =
+                    (redEvent.displayedAtMs - redEvent.processedAtMs).coerceAtLeast(0L)
                 val captureToDecisionLatencyMs =
                     (redEvent.processedAtMs - redEvent.atMs).coerceAtLeast(0L)
                 val broadcastDeliveryLatencyMs =
-                    (redEvent.observedAtMs - redEvent.processedAtMs).coerceAtLeast(0L)
+                    (redEvent.observedAtMs - redEvent.displayedAtMs).coerceAtLeast(0L)
                 val captureToObservedLatencyMs =
                     (redEvent.observedAtMs - redEvent.atMs).coerceAtLeast(0L)
 
@@ -432,6 +445,7 @@ class IndicatorWarningReplayTest {
                 captureToDecisionLatencies.add(captureToDecisionLatencyMs)
                 queueDelays.add(redEvent.queueDelayMs)
                 analysisDurations.add(redEvent.processingMs)
+                uiUpdateDelays.add(uiUpdateDelayMs)
                 timingReport.appendText(
                     listOf(
                         roundCase.name,
@@ -439,10 +453,15 @@ class IndicatorWarningReplayTest {
                         roundCase.signalAtMs,
                         redEvent.atMs,
                         redEvent.processedAtMs,
+                        redEvent.displayedAtMs,
                         redEvent.observedAtMs,
                         measuredSignalDelay,
+                        visibleSignalDelay,
                         measuredRoundElapsed,
                         warningLeadTime,
+                        visibleRoundElapsed,
+                        visibleWarningLeadTime,
+                        uiUpdateDelayMs,
                         redEvent.queueDelayMs,
                         redEvent.processingMs,
                         captureToDecisionLatencyMs,
@@ -467,6 +486,21 @@ class IndicatorWarningReplayTest {
                         "lead=${warningLeadTime}ms; " +
                         "roundTrace=${diagnostics.filter { it.contains("round=true") }.takeLast(45).joinToString(" | ")}",
                     warningLeadTime >= 500L
+                )
+                assertTrue(
+                    "${roundCase.name}: the overlay UI update was delayed after the warning decision. " +
+                        "uiUpdateDelay=${uiUpdateDelayMs}ms",
+                    uiUpdateDelayMs <= 1_000L
+                )
+                assertTrue(
+                    "${roundCase.name}: RED was displayed too late after the injected pre-fly signal. " +
+                        "visibleSignalDelay=${visibleSignalDelay}ms",
+                    visibleSignalDelay >= 0L && visibleSignalDelay <= 4_500L
+                )
+                assertTrue(
+                    "${roundCase.name}: visible RED did not precede fly-away by at least 500ms. " +
+                        "visibleLead=${visibleWarningLeadTime}ms",
+                    visibleWarningLeadTime >= 500L
                 )
 
                 val greenAgain = awaitStatus(
@@ -590,6 +624,9 @@ class IndicatorWarningReplayTest {
                         " signalDelayMs=${measuredSignalDelay}" +
                         " redAtRoundMs=${measuredRoundElapsed}" +
                         " warningLeadMs=${warningLeadTime}" +
+                        " visibleSignalDelayMs=${visibleSignalDelay}" +
+                        " visibleLeadMs=${visibleWarningLeadTime}" +
+                        " uiUpdateDelayMs=${uiUpdateDelayMs}" +
                         " captureToDecisionMs=${captureToDecisionLatencyMs}" +
                         " queueDelayMs=${redEvent.queueDelayMs}" +
                         " analysisMs=${redEvent.processingMs}" +
@@ -644,6 +681,8 @@ class IndicatorWarningReplayTest {
                         "signal_delay_max_ms=${signalDelays.maxOrNull() ?: 0L}\n" +
                         "capture_to_decision_mean_ms=${"%.1f".format(java.util.Locale.US, average(captureToDecisionLatencies))}\n" +
                         "capture_to_decision_max_ms=${captureToDecisionLatencies.maxOrNull() ?: 0L}\n" +
+                        "ui_update_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(uiUpdateDelays))}\n" +
+                        "ui_update_delay_max_ms=${uiUpdateDelays.maxOrNull() ?: 0L}\n" +
                         "queue_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(queueDelays))}\n" +
                         "queue_delay_max_ms=${queueDelays.maxOrNull() ?: 0L}\n" +
                         "analysis_mean_ms=${"%.1f".format(java.util.Locale.US, average(analysisDurations))}\n" +

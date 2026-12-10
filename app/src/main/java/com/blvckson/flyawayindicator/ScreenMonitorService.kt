@@ -1036,6 +1036,14 @@ class ScreenMonitorService : Service() {
                 while(overlayEvents.size>6) overlayEvents.removeFirst()
             }
         }
+
+        // Preserve capture and decision timestamps, but publish only after the main
+        // thread has applied the updated overlay text and colour. This measures the
+        // time RED reaches the UI state instead of treating frame capture or worker
+        // processing as the moment the warning became visible.
+        val processedAt=eventProcessedAtElapsedMs ?: SystemClock.elapsedRealtime()
+        val eventAt=eventElapsedMs ?: processedAt
+        val recordedRounds=store.all().size
         main.post{
             overlay?.text=buildOverlayText(status,pre)
             overlay?.textSize=overlayTextSize
@@ -1045,20 +1053,20 @@ class ScreenMonitorService : Service() {
                 IndicatorPhase.GREEN -> 0xFF2E7D32.toInt()
                 IndicatorPhase.BLACK -> 0xE6202124.toInt()
             })
+            val displayedAt=SystemClock.elapsedRealtime()
+            sendBroadcast(
+                Intent(ACTION_STATUS)
+                    .putExtra(EXTRA_STATUS,status)
+                    .putExtra(EXTRA_STATEMENT,statement)
+                    .putExtra(EXTRA_RED,pre)
+                    .putExtra(EXTRA_ROUNDS,recordedRounds)
+                    .putExtra(EXTRA_EVENT_ELAPSED_MS,eventAt)
+                    .putExtra(EXTRA_EVENT_PROCESSED_ELAPSED_MS,processedAt)
+                    .putExtra(EXTRA_EVENT_QUEUE_DELAY_MS,eventQueueDelayMs)
+                    .putExtra(EXTRA_EVENT_PROCESSING_MS,eventProcessingMs)
+                    .putExtra(EXTRA_EVENT_DISPLAYED_ELAPSED_MS,displayedAt)
+            )
         }
-        val processedAt=eventProcessedAtElapsedMs ?: SystemClock.elapsedRealtime()
-        val eventAt=eventElapsedMs ?: processedAt
-        sendBroadcast(
-            Intent(ACTION_STATUS)
-                .putExtra(EXTRA_STATUS,status)
-                .putExtra(EXTRA_STATEMENT,statement)
-                .putExtra(EXTRA_RED,pre)
-                .putExtra(EXTRA_ROUNDS,store.all().size)
-                .putExtra(EXTRA_EVENT_ELAPSED_MS,eventAt)
-                .putExtra(EXTRA_EVENT_PROCESSED_ELAPSED_MS,processedAt)
-                .putExtra(EXTRA_EVENT_QUEUE_DELAY_MS,eventQueueDelayMs)
-                .putExtra(EXTRA_EVENT_PROCESSING_MS,eventProcessingMs)
-        )
     }
 
     private fun vibrateForPreFlyAway(){

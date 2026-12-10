@@ -169,6 +169,15 @@ class LiveScreenDetector {
         )
     }
 
+    /** Clear temporal confidence and coordinates at a confirmed round boundary. */
+    fun reset() {
+        lastPlaneX = Float.NaN
+        lastPlaneY = Float.NaN
+        stableHits = 0
+        missHits = 0
+        confidence = 0.0
+    }
+
     private fun centralAppearance(frame: Bitmap): Double {
         val w = frame.width
         val h = frame.height

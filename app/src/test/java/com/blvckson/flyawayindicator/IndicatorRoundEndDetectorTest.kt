@@ -87,6 +87,97 @@ class IndicatorRoundEndDetectorTest {
     }
 
     @Test
+    fun quickNewRoundRestartEndsThePreviousRoundBeforeTheOldClockCanCarryOver() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+
+        // The previous aircraft has travelled well away from its opening position.
+        detector.observeFrame(
+            1_100L, 10_100L, true,
+            readyEvidence(10_100L, cashOutPresent = true),
+            planeX = 350f, planeY = 900f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+
+        // A short inter-round interval supplies two distinct fresh BET-ready OCR
+        // observations. It is deliberately shorter than the normal 2.4s fallback.
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
+
+        // The next aircraft reappears at the old opening position. This is a new
+        // flight, not a continuation of the preceding long round.
+        val restarted = detector.observeFrame(
+            1_700L, 10_700L, true, readyEvidence(10_700L),
+            planeX = 105f, planeY = 1_495f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertTrue(restarted)
+    }
+
+    @Test
+    fun quickRestartDoesNotConfirmOnBriefLossOrInsufficientFlightProgress() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+        detector.observeFrame(
+            1_100L, 10_100L, true, readyEvidence(10_100L, cashOutPresent = true),
+            planeX = 120f, planeY = 1_480f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
+
+        // Geometry is near the opening position, but this old flight never made
+        // enough progress to prove that a separate round had completed.
+        val restarted = detector.observeFrame(
+            1_700L, 10_700L, true, readyEvidence(10_700L),
+            planeX = 105f, planeY = 1_495f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(restarted)
+    }
+
+    @Test
+    fun quickRestartRequiresTheBetReadyTextToHaveBeenSeenRecently() {
+        val detector = IndicatorRoundEndDetector(maximumTextAgeMs = 1_200L)
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+        detector.observeFrame(
+            1_100L, 10_100L, true, readyEvidence(10_100L, cashOutPresent = true),
+            planeX = 350f, planeY = 900f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
+
+        val tooLate = detector.observeFrame(
+            2_000L, 12_000L, true, readyEvidence(12_000L),
+            planeX = 105f, planeY = 1_495f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(tooLate)
+    }
+
+    @Test
     fun aOneOrTwoFrameMissRequiresTwoFreshFramesBeforeScoringResumes() {
         val gate = IndicatorReacquisitionGate(requiredStableFrames = 2)
         assertFalse(gate.shouldSkipScoring(true, IndicatorPhase.GREEN, true))

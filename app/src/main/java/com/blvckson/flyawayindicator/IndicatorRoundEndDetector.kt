@@ -117,67 +117,64 @@ internal class IndicatorRoundEndDetector(
                     (betReadyTextSamples + 1).coerceAtMost(requiredBetReadyTextSamples + 1)
             } else {
                 betReadyTextSamples = 0
-                    }
+            }
         }
 
-        if (planePresent) {
-            if (planeMissingSinceMs > 0L) {
-                // Keep the preceding flight's absence clock and last aircraft
-                // position until a possible new aircraft survives the restart gate.
-                if (restartCandidateFrames > 0) {
-                    if (isRestartCandidateContinuation(
-                            nowElapsedMs, planeX, planeY, frameWidth, frameHeight
-                        )
-                    ) {
-                        restartCandidateFrames++
-                        restartCandidateLastX = planeX
-                        restartCandidateLastY = planeY
-                        restartCandidateLastAtMs = nowElapsedMs
-                        if (restartCandidateFrames >= requiredRestartCandidateFrames &&
-                            nowElapsedMs >= planeMissingSinceMs &&
-                            nowElapsedMs - planeMissingSinceMs >= minimumRestartAbsenceMs
-                        ) {
-                            return true
-                        }
-                        return false
-                    }
-
-                    // The candidate failed continuity. This was ordinary visual
-                    // reacquisition, so cancel the old round-end timer as before.
-                    clearRestartCandidate()
-                    planeMissingSinceMs = 0L
-                    betReadyTextSamples = 0
-                                planeSeenInRound = true
-                    updatePlanePosition(planeX, planeY, frameWidth, frameHeight)
-                    return false
-                }
-
-                if (isRestartStartFrame(
-                        nowElapsedMs, planeX, planeY, frameWidth, frameHeight
-                    )
-                ) {
-                    restartCandidateFrames = 1
-                    restartCandidateLastX = planeX
-                    restartCandidateLastY = planeY
-                    restartCandidateLastAtMs = nowElapsedMs
-                    return false
-                }
-
-                // A plane returning away from the opening position is a temporary
-                // detector miss, not proof of a new flight.
-                planeMissingSinceMs = 0L
-                betReadyTextSamples = 0
-                    }
-
-            clearRestartCandidate()
-            planeSeenInRound = true
-            updatePlanePosition(planeX, planeY, frameWidth, frameHeight)
-        } else {
+        if (!planePresent) {
             clearRestartCandidate()
             if (planeSeenInRound && planeMissingSinceMs == 0L) {
                 planeMissingSinceMs = nowElapsedMs
             }
+            return false
         }
+
+        if (planeMissingSinceMs > 0L) {
+            // Keep the preceding flight's absence clock and last aircraft position
+            // until a possible new aircraft survives the restart gate.
+            if (restartCandidateFrames > 0) {
+                if (isRestartCandidateContinuation(
+                        nowElapsedMs, planeX, planeY, frameWidth, frameHeight
+                    )
+                ) {
+                    restartCandidateFrames++
+                    restartCandidateLastX = planeX
+                    restartCandidateLastY = planeY
+                    restartCandidateLastAtMs = nowElapsedMs
+                    return restartCandidateFrames >= requiredRestartCandidateFrames &&
+                        nowElapsedMs >= planeMissingSinceMs &&
+                        nowElapsedMs - planeMissingSinceMs >= minimumRestartAbsenceMs
+                }
+
+                // The candidate failed continuity. Treat this as ordinary visual
+                // reacquisition and cancel the previous round's missing-plane timer.
+                clearRestartCandidate()
+                planeMissingSinceMs = 0L
+                betReadyTextSamples = 0
+                planeSeenInRound = true
+                updatePlanePosition(planeX, planeY, frameWidth, frameHeight)
+                return false
+            }
+
+            if (isRestartStartFrame(
+                    nowElapsedMs, planeX, planeY, frameWidth, frameHeight
+                )
+            ) {
+                restartCandidateFrames = 1
+                restartCandidateLastX = planeX
+                restartCandidateLastY = planeY
+                restartCandidateLastAtMs = nowElapsedMs
+                return false
+            }
+
+            // A plane returning away from the opening position is a temporary
+            // detector miss, not proof of a new flight.
+            planeMissingSinceMs = 0L
+            betReadyTextSamples = 0
+        }
+
+        clearRestartCandidate()
+        planeSeenInRound = true
+        updatePlanePosition(planeX, planeY, frameWidth, frameHeight)
         return false
     }
 

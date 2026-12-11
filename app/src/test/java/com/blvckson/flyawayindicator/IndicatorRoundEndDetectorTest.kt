@@ -158,7 +158,7 @@ class IndicatorRoundEndDetectorTest {
     }
 
     @Test
-    fun quickRestartDoesNotStartWithoutFreshBetReadyOcr() {
+    fun quickRestartDoesNotAcceptGeometryWithoutFreshOcr() {
         val detector = IndicatorRoundEndDetector(maximumTextAgeMs = 1_200L)
         detector.beginRound(
             planePresent = true,
@@ -181,25 +181,57 @@ class IndicatorRoundEndDetectorTest {
             planeX = 105f, planeY = 1_495f,
             frameWidth = 1_000, frameHeight = 2_000
         )
-        assertFalse(firstRestartFrame)
-
-        // CASH OUT can return as soon as a new flight begins, but geometry alone
-        // is not enough: the inter-round BET-ready state must have been observed
-        // twice with distinct, fresh OCR timestamps first.
-        val restarted = detector.observeFrame(
-            1_770L, 10_770L, true,
-            AviatorTextEvidence(
-                verified = true,
-                multiplierPresent = true,
-                gameControlsPresent = true,
-                betButtonPresent = true,
-                cashOutPresent = true,
-                observedAtMillis = 10_770L
-            ),
+        val secondRestartFrame = detector.observeFrame(
+            1_770L, 10_770L, true, AviatorTextEvidence(observedAtMillis = 10_770L),
             planeX = 110f, planeY = 1_492f,
             frameWidth = 1_000, frameHeight = 2_000
         )
-        assertFalse(restarted)
+        assertFalse(firstRestartFrame)
+        assertFalse(secondRestartFrame)
+    }
+
+    @Test
+    fun quickRestartUsesTwoFreshLiveOcrSamplesWhenBetReadyIntervalWasMissed() {
+        val detector = IndicatorRoundEndDetector(maximumTextAgeMs = 1_200L)
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+        detector.observeFrame(
+            1_100L, 10_100L, true, readyEvidence(10_100L, cashOutPresent = true),
+            planeX = 350f, planeY = 900f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(1_200L, 10_200L, false, AviatorTextEvidence(observedAtMillis = 10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, AviatorTextEvidence(observedAtMillis = 10_500L))
+
+        fun liveEvidence(observedAt: Long) = AviatorTextEvidence(
+            verified = true,
+            multiplierPresent = true,
+            gameControlsPresent = true,
+            betButtonPresent = false,
+            cashOutPresent = true,
+            endConfirmed = false,
+            observedAtMillis = observedAt
+        )
+
+        val firstRestartFrame = detector.observeFrame(
+            1_700L, 10_700L, true, liveEvidence(10_700L),
+            planeX = 105f, planeY = 1_495f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(firstRestartFrame)
+
+        val secondRestartFrame = detector.observeFrame(
+            1_770L, 10_770L, true, liveEvidence(10_770L),
+            planeX = 110f, planeY = 1_492f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertTrue(secondRestartFrame)
     }
 
     @Test

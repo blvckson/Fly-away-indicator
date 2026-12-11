@@ -17,6 +17,16 @@ class IndicatorRoundEndDetectorTest {
             observedAtMillis = observedAt
         )
 
+    private fun liveEvidence(observedAt: Long) = AviatorTextEvidence(
+        verified = true,
+        multiplierPresent = true,
+        gameControlsPresent = true,
+        betButtonPresent = false,
+        cashOutPresent = true,
+        endConfirmed = false,
+        observedAtMillis = observedAt
+    )
+
     private fun establishCandidate(detector: IndicatorRoundEndDetector) {
         detector.beginRound(planePresent = true, lastObservedTextAtMs = 10_000L)
         detector.observeFrame(1_100L, 10_100L, false, readyEvidence(10_100L))
@@ -233,6 +243,101 @@ class IndicatorRoundEndDetectorTest {
             frameWidth = 1_000, frameHeight = 2_000
         )
         assertTrue(secondRestartFrame)
+    }
+
+
+    @Test
+    fun veryShortFlightRestartWaitsForTwoFreshLiveOcrSamplesBeforeReleasingTheOldRound() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+
+        // This flight travels only about 3% of the screen diagonal: below the
+        // normal 8% boundary, but enough to establish a measurable short flight.
+        detector.observeFrame(
+            1_050L, 10_050L, true, liveEvidence(10_050L),
+            planeX = 170f, planeY = 1_500f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(
+            1_100L, 10_100L, false, AviatorTextEvidence(observedAtMillis = 10_100L)
+        )
+        detector.observeFrame(
+            1_400L, 10_400L, false, AviatorTextEvidence(observedAtMillis = 10_400L)
+        )
+
+        // The plane returns before OCR has confirmed the new live layout.
+        // The detector must keep the pending boundary rather than discarding it.
+        val returnBeforeOcr = detector.observeFrame(
+            1_700L, 10_700L, true, AviatorTextEvidence(observedAtMillis = 10_700L),
+            planeX = 105f, planeY = 1_495f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(returnBeforeOcr)
+
+        // Two subsequent distinct live OCR observations plus coherent geometry
+        // and the 750ms absence prove this is a new flight, not a one-frame miss.
+        val firstLiveOcr = detector.observeFrame(
+            1_800L, 10_800L, true, liveEvidence(10_800L),
+            planeX = 108f, planeY = 1_494f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        val secondLiveOcr = detector.observeFrame(
+            1_900L, 10_900L, true, liveEvidence(10_900L),
+            planeX = 110f, planeY = 1_492f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(firstLiveOcr)
+        assertTrue(secondLiveOcr)
+    }
+
+    @Test
+    fun shortFlightRestartCannotReuseTheFirstLiveOcrTimestamp() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+        detector.observeFrame(
+            1_050L, 10_050L, true, liveEvidence(10_050L),
+            planeX = 170f, planeY = 1_500f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(
+            1_100L, 10_100L, false, AviatorTextEvidence(observedAtMillis = 10_100L)
+        )
+        detector.observeFrame(
+            1_400L, 10_400L, false, AviatorTextEvidence(observedAtMillis = 10_400L)
+        )
+
+        val returnBeforeOcr = detector.observeFrame(
+            1_700L, 10_700L, true, AviatorTextEvidence(observedAtMillis = 10_700L),
+            planeX = 105f, planeY = 1_495f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        val firstLiveOcr = detector.observeFrame(
+            1_800L, 10_800L, true, liveEvidence(10_800L),
+            planeX = 108f, planeY = 1_494f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        val reusedOcrFrame = detector.observeFrame(
+            1_900L, 10_900L, true, liveEvidence(10_800L),
+            planeX = 110f, planeY = 1_492f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(returnBeforeOcr)
+        assertFalse(firstLiveOcr)
+        assertFalse(reusedOcrFrame)
     }
 
     @Test

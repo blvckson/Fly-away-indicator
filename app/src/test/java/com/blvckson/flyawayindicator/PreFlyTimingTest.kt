@@ -101,6 +101,26 @@ class PreFlyTimingTest {
     }
 
     @Test
+    fun twoVisualChangeChannelsCannotCorroborateEachOther() {
+        val visualOnly = PreFlySignals(
+            trend = 0.90,
+            central = 0.80,
+            plane = 0.0,
+            movement = 0.0,
+            multiplier = 0.0
+        )
+        val candidate = PreFlyTiming.candidate(visualOnly)
+        assertFalse(
+            PreFlyTiming.isEvidence(
+                visualOnly, candidate, 0.80, 0.10,
+                baselineSampleCount = 4,
+                roundFrameCount = 12,
+                flightProgress = 0.50
+            )
+        )
+    }
+
+    @Test
     fun multiplierAppearanceIsAnIndependentPreFlySignal() {
         val quiet = PreFlyTiming.candidate(
             PreFlySignals(trend = 0.0, central = 0.0, plane = 0.0, movement = 0.0)

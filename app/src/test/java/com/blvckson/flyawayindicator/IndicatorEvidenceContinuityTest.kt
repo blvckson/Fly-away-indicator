@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// Regression coverage for the per-round visual-evidence recovery window.
 class IndicatorEvidenceContinuityTest {
     @Test
     fun shortDropoutRetainsButDecaysEvidence() {

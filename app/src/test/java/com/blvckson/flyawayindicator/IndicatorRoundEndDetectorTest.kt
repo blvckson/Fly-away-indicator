@@ -347,4 +347,34 @@ class IndicatorRoundEndDetectorTest {
         assertFalse(gate.shouldSkipScoring(false, IndicatorPhase.BLACK, false))
         assertFalse(gate.shouldSkipScoring(true, IndicatorPhase.GREEN, true))
     }
+    @Test
+    fun firstFreshResultSampleCountsBeforeTheScreenIdentityLatchCompletes() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(planePresent = true, lastObservedTextAtMs = 10_000L)
+
+        fun firstStageReadyEvidence(observedAt: Long) = AviatorTextEvidence(
+            verified = false,
+            multiplierPresent = true,
+            aviatorLabelPresent = true,
+            gameControlsPresent = true,
+            betButtonPresent = true,
+            cashOutPresent = false,
+            endConfirmed = false,
+            observedAtMillis = observedAt
+        )
+
+        // The first OCR match is structurally complete but is still reported as
+        // "confirming 1/2" by AviatorTextVerifier. It must count as sample one.
+        detector.observeFrame(1_100L, 10_100L, false, firstStageReadyEvidence(10_100L))
+        detector.observeFrame(1_400L, 10_400L, false, firstStageReadyEvidence(10_400L))
+
+        val current = firstStageReadyEvidence(12_500L)
+        detector.observeFrame(3_499L, 12_500L, false, current)
+        assertFalse(detector.isConfirmed(3_499L, 12_500L, current))
+
+        // Only the sustained absence gate releases the lock; the same valid
+        // result layout confirms at the 2.4-second boundary.
+        assertTrue(detector.isConfirmed(3_500L, 12_500L, current))
+    }
+
 }

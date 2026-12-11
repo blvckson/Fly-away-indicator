@@ -158,7 +158,7 @@ class IndicatorRoundEndDetectorTest {
     }
 
     @Test
-    fun quickRestartConfirmsFromAircraftGeometryEvenWithoutFreshBetReadyOcr() {
+    fun quickRestartDoesNotStartWithoutFreshBetReadyOcr() {
         val detector = IndicatorRoundEndDetector(maximumTextAgeMs = 1_200L)
         detector.beginRound(
             planePresent = true,
@@ -183,8 +183,9 @@ class IndicatorRoundEndDetectorTest {
         )
         assertFalse(firstRestartFrame)
 
-        // CASH OUT can return as soon as the new flight begins. The two-frame
-        // geometric boundary must complete without BET-ready OCR samples.
+        // CASH OUT can return as soon as a new flight begins, but geometry alone
+        // is not enough: the inter-round BET-ready state must have been observed
+        // twice with distinct, fresh OCR timestamps first.
         val restarted = detector.observeFrame(
             1_770L, 10_770L, true,
             AviatorTextEvidence(
@@ -198,7 +199,7 @@ class IndicatorRoundEndDetectorTest {
             planeX = 110f, planeY = 1_492f,
             frameWidth = 1_000, frameHeight = 2_000
         )
-        assertTrue(restarted)
+        assertFalse(restarted)
     }
 
     @Test

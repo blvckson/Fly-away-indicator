@@ -339,8 +339,12 @@ internal class IndicatorRoundEndDetector(
     }
 
     private fun isBetReadyEvidence(evidence: AviatorTextEvidence): Boolean =
-        evidence.verified &&
-            evidence.multiplierPresent &&
+        // Count the first structurally complete OCR sample even while the wider
+        // Aviator identity verifier is still on its 1/2 confirmation frame.
+        // Fresh timestamps are counted separately above; CASH OUT still blocks
+        // the result-layout fallback while a live flight is visible.
+        evidence.multiplierPresent &&
+            evidence.aviatorLabelPresent &&
             evidence.gameControlsPresent &&
             evidence.betButtonPresent &&
             !evidence.cashOutPresent &&

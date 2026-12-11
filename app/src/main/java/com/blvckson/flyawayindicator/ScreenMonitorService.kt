@@ -727,12 +727,6 @@ class ScreenMonitorService : Service() {
                     pairedEvidence
             }
 
-            val liveCheckCount =
-                (if (trendCheck) 1 else 0) +
-                (if (baselineRiseCheck) 1 else 0) +
-                (if (candidateScoreCheck) 1 else 0) +
-                (if (smoothedScoreCheck) 1 else 0) +
-                (if (corroborationCheck) 1 else 0)
             val evidenceBuilding = warningPathReady &&
                 PreFlyAwayWarningGate.isEvidenceBuilding(
                     visualTrend = trendCheck,

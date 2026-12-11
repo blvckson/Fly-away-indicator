@@ -235,6 +235,57 @@ class IndicatorRoundEndDetectorTest {
     }
 
     @Test
+    fun quickRestartCannotCountTheSameLiveOcrSampleTwice() {
+        val detector = IndicatorRoundEndDetector(maximumTextAgeMs = 1_200L)
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+        detector.observeFrame(
+            1_100L, 10_100L, true, readyEvidence(10_100L, cashOutPresent = true),
+            planeX = 350f, planeY = 900f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(1_200L, 10_200L, false, AviatorTextEvidence(observedAtMillis = 10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, AviatorTextEvidence(observedAtMillis = 10_500L))
+
+        fun liveEvidence() = AviatorTextEvidence(
+            verified = true,
+            multiplierPresent = true,
+            gameControlsPresent = true,
+            cashOutPresent = true,
+            endConfirmed = false,
+            observedAtMillis = 10_700L
+        )
+
+        assertFalse(
+            detector.observeFrame(
+                1_700L, 10_700L, true, liveEvidence(),
+                planeX = 105f, planeY = 1_495f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+        assertFalse(
+            detector.observeFrame(
+                1_770L, 10_770L, true, liveEvidence(),
+                planeX = 110f, planeY = 1_492f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+        assertFalse(
+            detector.observeFrame(
+                1_840L, 10_840L, true, liveEvidence(),
+                planeX = 115f, planeY = 1_488f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+    }
+
+    @Test
     fun ordinaryPlaneReacquisitionAwayFromOpeningCancelsTheEndCandidate() {
         val detector = IndicatorRoundEndDetector()
         detector.beginRound(

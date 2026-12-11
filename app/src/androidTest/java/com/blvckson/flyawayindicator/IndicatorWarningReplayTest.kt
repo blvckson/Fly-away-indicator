@@ -333,9 +333,10 @@ class IndicatorWarningReplayTest {
             )
 
             val durationProfiles = listOf(
-                // The attached real-game recordings include a very short crash
-                // around the 1.28x round. A 3.2s replay exercises the fast path;
-                // 5.5s and 9s retain coverage of longer short rounds.
+                // The recordings include a roughly 1.5s 1.13x round. Exercise
+                // the fast scoring path at that duration, then cover the ~3s
+                // 1.28x round and longer round classes.
+                RoundCase("very-short", 1_500L, 100L),
                 RoundCase("ultra-short", 3_200L, 1_000L),
                 RoundCase("short", 5_500L, 2_600L),
                 RoundCase("extended-short", 9_000L, 4_800L),

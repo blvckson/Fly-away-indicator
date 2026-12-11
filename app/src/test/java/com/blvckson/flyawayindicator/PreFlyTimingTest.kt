@@ -171,6 +171,16 @@ class PreFlyTimingTest {
     }
 
     @Test
+    fun longRoundBoundaryCarriesAtMostOnePriorConfirmation() {
+        assertEquals(0, PreFlyTiming.carryIntoLongRoundHold(0))
+        assertEquals(1, PreFlyTiming.carryIntoLongRoundHold(1))
+        assertEquals(1, PreFlyTiming.carryIntoLongRoundHold(2))
+        assertEquals(1, PreFlyTiming.carryIntoLongRoundHold(8))
+        assertEquals(2, PreFlyTiming.updatedLongRoundHold(8, true))
+        assertEquals(0, PreFlyTiming.updatedLongRoundHold(1, false))
+    }
+
+    @Test
     fun confirmationAdaptsToCaptureCadenceAndSignalCorroboration() {
         assertEquals(3, PreFlyTiming.requiredConfirmations(50L, 2))
         assertEquals(2, PreFlyTiming.requiredConfirmations(100L, 2))

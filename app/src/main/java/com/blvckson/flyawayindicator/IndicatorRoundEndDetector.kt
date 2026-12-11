@@ -8,9 +8,10 @@ import kotlin.math.sqrt
  * Normal fallback: the aircraft is absent for 2.4 seconds and fresh OCR confirms
  * the bet-ready result layout twice. Fast-transition fallback: a returning aircraft
  * must match the next-round opening geometry for two consecutive observations and
- * remain absent from the previous flight for at least 500 ms. The first candidate
- * frame is retained while confirmation is pending; it must not clear the previous
- * round's absence timer or its motion reference before the boundary is decided.
+ * remain absent from the previous flight for at least 500 ms. The boundary also
+ * needs either two fresh BET-ready OCR samples from the result interval, or two
+ * fresh live-flight OCR samples across the returning candidate frames. The first
+ * candidate frame is retained while confirmation is pending.
  */
 internal class IndicatorRoundEndDetector(
     private val requiredPlaneAbsenceMs: Long = 2_400L,
@@ -34,6 +35,9 @@ internal class IndicatorRoundEndDetector(
     private var screenHeight = 0
     private var maximumFlightProgress = 0.0
     private var restartCandidateFrames = 0
+    private var restartCandidateLiveTextSamples = 0
+    private var restartCandidateLastTextAtMs = 0L
+    private var restartCandidateBetReadyConfirmed = false
     private var restartCandidateLastX = Float.NaN
     private var restartCandidateLastY = Float.NaN
     private var restartCandidateLastAtMs = 0L
@@ -136,13 +140,22 @@ internal class IndicatorRoundEndDetector(
                         nowElapsedMs, planeX, planeY, frameWidth, frameHeight
                     )
                 ) {
+                    if (evidence.observedAtMillis > restartCandidateLastTextAtMs &&
+                        isLiveRestartEvidence(nowWallMs, evidence)
+                    ) {
+                        restartCandidateLiveTextSamples++
+                        restartCandidateLastTextAtMs = evidence.observedAtMillis
+                    }
                     restartCandidateFrames++
                     restartCandidateLastX = planeX
                     restartCandidateLastY = planeY
                     restartCandidateLastAtMs = nowElapsedMs
+                    val hasFreshOcrConfirmation = restartCandidateBetReadyConfirmed ||
+                        restartCandidateLiveTextSamples >= requiredBetReadyTextSamples
                     return restartCandidateFrames >= requiredRestartCandidateFrames &&
                         nowElapsedMs >= planeMissingSinceMs &&
-                        nowElapsedMs - planeMissingSinceMs >= minimumRestartAbsenceMs
+                        nowElapsedMs - planeMissingSinceMs >= minimumRestartAbsenceMs &&
+                        hasFreshOcrConfirmation
                 }
 
                 // The candidate failed continuity. Treat this as ordinary visual
@@ -159,10 +172,22 @@ internal class IndicatorRoundEndDetector(
                     nowElapsedMs, planeX, planeY, frameWidth, frameHeight
                 )
             ) {
-                restartCandidateFrames = 1
-                restartCandidateLastX = planeX
-                restartCandidateLastY = planeY
-                restartCandidateLastAtMs = nowElapsedMs
+                val betReadyConfirmed =
+                    betReadyTextSamples >= requiredBetReadyTextSamples
+                val liveTextConfirmed = isLiveRestartEvidence(nowWallMs, evidence)
+                if (betReadyConfirmed || liveTextConfirmed) {
+                    restartCandidateFrames = 1
+                    restartCandidateLiveTextSamples = if (liveTextConfirmed) 1 else 0
+                    restartCandidateLastTextAtMs =
+                        if (liveTextConfirmed) evidence.observedAtMillis else 0L
+                    restartCandidateBetReadyConfirmed = betReadyConfirmed
+                    restartCandidateLastX = planeX
+                    restartCandidateLastY = planeY
+                    restartCandidateLastAtMs = nowElapsedMs
+                }
+                // Geometry alone does not close the previous round. Keep the
+                // absence clock and prior motion reference while waiting for fresh
+                // result-screen or live-flight OCR evidence.
                 return false
             }
 
@@ -205,7 +230,6 @@ internal class IndicatorRoundEndDetector(
         frameHeight: Int
     ): Boolean {
         if (!planeSeenInRound || planeMissingSinceMs <= 0L ||
-            betReadyTextSamples < requiredBetReadyTextSamples ||
             nowElapsedMs < planeMissingSinceMs ||
             !planeX.isFinite() || !planeY.isFinite() ||
             !roundStartX.isFinite() || !roundStartY.isFinite() ||
@@ -226,6 +250,22 @@ internal class IndicatorRoundEndDetector(
             returnedDistance <= maximumReturnToOpeningDistance &&
             restartDisplacement >= minimumRestartDisplacement
     }
+
+    /**
+     * A fresh multiplier plus the live CASH OUT control confirms that the
+     * returning aircraft belongs to a newly started flight, not just a visual
+     * detector reacquisition. Cached OCR samples never count twice.
+     */
+    private fun isLiveRestartEvidence(
+        nowWallMs: Long,
+        evidence: AviatorTextEvidence
+    ): Boolean =
+        evidence.verified &&
+            evidence.multiplierPresent &&
+            evidence.gameControlsPresent &&
+            evidence.cashOutPresent &&
+            !evidence.endConfirmed &&
+            isTextFresh(nowWallMs, evidence)
 
     /** The returning aircraft must remain near the opening region across frames. */
     private fun isRestartCandidateContinuation(
@@ -258,6 +298,9 @@ internal class IndicatorRoundEndDetector(
 
     private fun clearRestartCandidate() {
         restartCandidateFrames = 0
+        restartCandidateLiveTextSamples = 0
+        restartCandidateLastTextAtMs = 0L
+        restartCandidateBetReadyConfirmed = false
         restartCandidateLastX = Float.NaN
         restartCandidateLastY = Float.NaN
         restartCandidateLastAtMs = 0L

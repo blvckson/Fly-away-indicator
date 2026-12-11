@@ -9,6 +9,7 @@ class IndicatorRoundEndDetectorTest {
         AviatorTextEvidence(
             verified = true,
             multiplierPresent = true,
+            aviatorLabelPresent = true,
             gameControlsPresent = true,
             betButtonPresent = true,
             cashOutPresent = cashOutPresent,

@@ -98,8 +98,8 @@ internal class IndicatorRoundEndDetector(
 
     /**
      * Returns true once when a plane reappears at the opening position after a
-     * meaningful flight and a short, OCR-confirmed bet-ready interval.
-     * Brief detector dropouts and stale/cached OCR cannot satisfy the gate.
+     * meaningful flight, sustained absence, and either two fresh BET-ready OCR
+     * samples or two fresh live-flight OCR samples. Geometry alone is insufficient.
      */
     @Synchronized
     fun observeFrame(

@@ -344,7 +344,6 @@ internal class IndicatorRoundEndDetector(
         // Fresh timestamps are counted separately above; CASH OUT still blocks
         // the result-layout fallback while a live flight is visible.
         evidence.multiplierPresent &&
-            evidence.aviatorLabelPresent &&
             evidence.gameControlsPresent &&
             evidence.betButtonPresent &&
             !evidence.cashOutPresent &&

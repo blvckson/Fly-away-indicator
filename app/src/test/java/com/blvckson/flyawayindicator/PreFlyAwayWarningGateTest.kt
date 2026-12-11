@@ -25,6 +25,37 @@ class PreFlyAwayWarningGateTest {
     }
 
     @Test
+    fun sustainedHoldOnlyAccumulatesFromCorroboratedEvidence() {
+        assertFalse(
+            PreFlyAwayWarningGate.isEvidenceBuilding(
+                visualTrend = true,
+                baselineRise = true,
+                candidateScore = true,
+                smoothedPreWarningScore = true,
+                corroboratingEvidence = false
+            )
+        )
+        assertFalse(
+            PreFlyAwayWarningGate.isEvidenceBuilding(
+                visualTrend = true,
+                baselineRise = true,
+                candidateScore = false,
+                smoothedPreWarningScore = false,
+                corroboratingEvidence = true
+            )
+        )
+        assertTrue(
+            PreFlyAwayWarningGate.isEvidenceBuilding(
+                visualTrend = true,
+                baselineRise = true,
+                candidateScore = true,
+                smoothedPreWarningScore = false,
+                corroboratingEvidence = true
+            )
+        )
+    }
+
+    @Test
     fun sustainedEvidenceCannotReplaceIndependentCorroboration() {
         assertEquals(
             false,

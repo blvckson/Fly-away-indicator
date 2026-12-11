@@ -19,6 +19,7 @@ import java.util.ArrayDeque
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -85,6 +86,8 @@ class ScreenMonitorService : Service() {
     private var lastPublishedStatus=""
     private var lastPublishedStatement=""
     private var lastPublishedPre=false
+    // Monotonic guard prevents an older queued status from overwriting a newer one.
+    private val statusUiSequence = AtomicLong(0L)
     private var overlayExpanded=true
     private var overlayTextSize=13f
     private var pinchStartDistance=0f
@@ -1072,7 +1075,11 @@ class ScreenMonitorService : Service() {
         val processedAt=eventProcessedAtElapsedMs ?: SystemClock.elapsedRealtime()
         val eventAt=eventElapsedMs ?: processedAt
         val recordedRounds=store.all().size
-        main.post{
+        val uiSequence=statusUiSequence.incrementAndGet()
+        val updateUi=Runnable {
+            // Statuses can be queued from capture, frame-analysis and service threads.
+            // Ignore an older queued message if a newer phase was published meanwhile.
+            if(statusUiSequence.get()!=uiSequence) return@Runnable
             overlay?.text=buildOverlayText(status,pre)
             overlay?.textSize=overlayTextSize
             overlay?.setTextColor(0xFFFFFFFF.toInt())
@@ -1094,6 +1101,14 @@ class ScreenMonitorService : Service() {
                     .putExtra(EXTRA_EVENT_PROCESSING_MS,eventProcessingMs)
                     .putExtra(EXTRA_EVENT_UI_UPDATED_ELAPSED_MS,uiUpdatedAt)
             )
+        }
+        // Fast-round alerts have a narrow actionable window. Prioritize the RED UI
+        // update ahead of ordinary queued UI work without allowing stale statuses
+        // to overwrite the latest phase.
+        if(status=="PRE-FLY-AWAY DETECTED" && pre) {
+            main.postAtFrontOfQueue(updateUi)
+        } else {
+            main.post(updateUi)
         }
     }
 

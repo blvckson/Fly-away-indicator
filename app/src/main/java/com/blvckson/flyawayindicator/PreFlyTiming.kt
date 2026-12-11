@@ -197,9 +197,18 @@ internal object PreFlyTiming {
     fun updatedHold(current: Int, evidence: Boolean): Int =
         if (evidence) min(8, current + 1) else max(0, current - 1)
 
+    /**
+     * Carry at most one already-earned confirmation into the long-round rules.
+     * This prevents a hard reset at the 17-second class boundary while ensuring
+     * that at least one fresh long-round confirmation is still required.
+     */
+    fun carryIntoLongRoundHold(previous: Int): Int = previous.coerceIn(0, 1)
+
     /** A weak long-round capture reduces the hold by one instead of erasing it. */
-    fun updatedLongRoundHold(current: Int, evidence: Boolean): Int =
-        if (evidence) min(3, current + 1) else max(0, current - 1)
+    fun updatedLongRoundHold(current: Int, evidence: Boolean): Int {
+        val bounded = current.coerceIn(0, 3)
+        return if (evidence) min(3, bounded + 1) else max(0, bounded - 1)
+    }
 
     /** Long rounds need two corroborated positives; the hold already decays on weak frames. */
     fun requiredConfirmations(

@@ -17,6 +17,8 @@ internal object PreFlyAwayWarningGate {
             (if (smoothedPreWarningScore) 1 else 0) +
             (if (corroboratingEvidence) 1 else 0) +
             (if (sustainedEvidence) 1 else 0)
-        return detectedCount >= 5
+        // Corroboration is the independent-evidence guard. The other five
+        // checks include related score transforms, so they cannot outvote it.
+        return corroboratingEvidence && detectedCount >= 5
     }
 }

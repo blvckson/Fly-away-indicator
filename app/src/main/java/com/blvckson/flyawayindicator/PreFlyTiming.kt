@@ -89,11 +89,11 @@ internal object PreFlyTiming {
         val movementEvidence = signals.movement >= 0.11
         val multiplierEvidence = signals.multiplier >= 0.12
         val count = evidenceCount(signals)
+        // Require one visual-change channel and one distinct behaviour/
+        // appearance channel; two score inputs from the same group are not enough.
         val pairedEvidence =
-            (trendEvidence && (centralEvidence || movementEvidence || planeEvidence || multiplierEvidence)) ||
-                (centralEvidence && (movementEvidence || multiplierEvidence)) ||
-                (movementEvidence && (planeEvidence || multiplierEvidence)) ||
-                (planeEvidence && multiplierEvidence)
+            (trendEvidence || centralEvidence) &&
+                (movementEvidence || planeEvidence || multiplierEvidence)
 
         val baselineRise = candidate - baselineScore
 

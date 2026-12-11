@@ -718,11 +718,13 @@ class ScreenMonitorService : Service() {
                 val planeEvidence = signals.plane >= 0.10
                 val movementEvidence = signals.movement >= 0.11
                 val multiplierEvidence = signals.multiplier >= 0.12
-                val pairedEvidence =
-                    (trendEvidence && (centralEvidence || planeEvidence || movementEvidence || multiplierEvidence)) ||
-                    (centralEvidence && (planeEvidence || movementEvidence || multiplierEvidence)) ||
-                    (movementEvidence && (planeEvidence || multiplierEvidence)) ||
-                    (planeEvidence && multiplierEvidence)
+                // Corroboration must cross evidence groups: a visual-change
+                // channel plus aircraft motion/behaviour or multiplier appearance.
+                // Two closely related visual checks cannot corroborate each other.
+                val visualEvidence = trendEvidence || centralEvidence
+                val independentBehaviourEvidence =
+                    planeEvidence || movementEvidence || multiplierEvidence
+                val pairedEvidence = visualEvidence && independentBehaviourEvidence
                 independentSignals >= (if (useFastShortThresholds) 3 else 2) &&
                     pairedEvidence
             }

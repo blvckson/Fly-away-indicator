@@ -356,7 +356,10 @@ class IndicatorRoundEndDetectorTest {
         fun firstStageReadyEvidence(observedAt: Long) = AviatorTextEvidence(
             verified = false,
             multiplierPresent = true,
-            aviatorLabelPresent = true,
+            // OCR can miss the AVIATOR label on an individual result frame.
+            // In the already-confirmed session, BET/AUTO plus multiplier is
+            // sufficient; the round-age and aircraft-absence gates remain.
+            aviatorLabelPresent = false,
             gameControlsPresent = true,
             betButtonPresent = true,
             cashOutPresent = false,

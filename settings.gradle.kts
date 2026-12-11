@@ -1,4 +1,14 @@
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+pluginManagement {
+    repositories {
+        google()
+        // Mirror Maven Central for plugin classpath dependencies as well as app dependencies.
+        // Android Gradle Plugin resolves many transitive artifacts before project repositories
+        // are configured, so this must be in pluginManagement.repositories.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {

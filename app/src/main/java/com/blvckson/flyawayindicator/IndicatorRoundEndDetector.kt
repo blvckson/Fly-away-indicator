@@ -205,6 +205,7 @@ internal class IndicatorRoundEndDetector(
         frameHeight: Int
     ): Boolean {
         if (!planeSeenInRound || planeMissingSinceMs <= 0L ||
+            betReadyTextSamples < requiredBetReadyTextSamples ||
             nowElapsedMs < planeMissingSinceMs ||
             !planeX.isFinite() || !planeY.isFinite() ||
             !roundStartX.isFinite() || !roundStartY.isFinite() ||

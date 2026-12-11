@@ -15,12 +15,12 @@ class IndicatorEvidenceContinuityTest {
 
         val recovery = continuity.recover(1_600L)
 
-        assertNotNull(recovery)
-        assertEquals(600L, recovery!!.gapMs)
-        assertFalse(recovery.shouldResetTemporalEvidence)
-        assertTrue(recovery.scoreRetention in 0.0..1.0)
-        assertTrue(recovery.scoreRetention < 1.0)
-        assertEquals(1, recovery.holdDecaySteps)
+        val actual = requireNotNull(recovery)
+        assertEquals(600L, actual.gapMs)
+        assertFalse(actual.shouldResetTemporalEvidence)
+        assertTrue(actual.scoreRetention in 0.0..1.0)
+        assertTrue(actual.scoreRetention < 1.0)
+        assertEquals(1, actual.holdDecaySteps)
         assertNull(continuity.recover(1_700L))
     }
 
@@ -33,8 +33,8 @@ class IndicatorEvidenceContinuityTest {
 
         val recovery = continuity.recover(2_700L)
 
-        assertNotNull(recovery)
-        assertEquals(700L, recovery!!.gapMs)
+        val actual = requireNotNull(recovery)
+        assertEquals(700L, actual.gapMs)
     }
 
     @Test
@@ -44,10 +44,10 @@ class IndicatorEvidenceContinuityTest {
 
         val recovery = continuity.recover(6_501L)
 
-        assertNotNull(recovery)
-        assertEquals(1_501L, recovery!!.gapMs)
-        assertTrue(recovery.shouldResetTemporalEvidence)
-        assertEquals(0.0, recovery.scoreRetention, 0.0)
+        val actual = requireNotNull(recovery)
+        assertEquals(1_501L, actual.gapMs)
+        assertTrue(actual.shouldResetTemporalEvidence)
+        assertEquals(0.0, actual.scoreRetention, 0.0)
     }
 
     @Test

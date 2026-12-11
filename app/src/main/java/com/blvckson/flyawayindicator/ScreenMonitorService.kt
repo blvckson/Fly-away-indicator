@@ -733,7 +733,14 @@ class ScreenMonitorService : Service() {
                 (if (candidateScoreCheck) 1 else 0) +
                 (if (smoothedScoreCheck) 1 else 0) +
                 (if (corroborationCheck) 1 else 0)
-            val evidenceBuilding = warningPathReady && liveCheckCount >= 4
+            val evidenceBuilding = warningPathReady &&
+                PreFlyAwayWarningGate.isEvidenceBuilding(
+                    visualTrend = trendCheck,
+                    baselineRise = baselineRiseCheck,
+                    candidateScore = candidateScoreCheck,
+                    smoothedPreWarningScore = smoothedScoreCheck,
+                    corroboratingEvidence = corroborationCheck
+                )
             debugEvidence = evidenceBuilding
 
             if(isLongRound && !indicatorWasLongRound){
@@ -760,7 +767,7 @@ class ScreenMonitorService : Service() {
                 sustainedEvidence = sustainedCheck
             )
 
-            // Freeze baseline learning while four live checks are present, so
+            // Freeze baseline learning while independently corroborated evidence builds, so
             // the opening reference cannot drift upward during a warning streak.
             if(!roundResumed && baselineReady && !evidenceBuilding && PreFlyTiming.shouldLearnBaseline(
                 candidate=candidate,

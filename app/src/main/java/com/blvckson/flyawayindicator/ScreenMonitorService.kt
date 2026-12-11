@@ -59,6 +59,7 @@ class ScreenMonitorService : Service() {
     private val indicatorPhaseMachine=IndicatorPhaseMachine()
     private val indicatorRoundEndDetector=IndicatorRoundEndDetector()
     private val indicatorReacquisitionGate=IndicatorReacquisitionGate(requiredStableFrames=2)
+    private val indicatorEvidenceContinuity=IndicatorEvidenceContinuity()
     private val videoAnalyser=VideoRoundAnalyser()
     private lateinit var analysisThread:HandlerThread
     private lateinit var analysisHandler:Handler
@@ -391,6 +392,7 @@ class ScreenMonitorService : Service() {
             // next Aviator visit starts with a clean identity and round baseline.
             indicatorRoundEndDetector.reset()
             indicatorReacquisitionGate.reset()
+            indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=0L
             indicatorWasLongRound=false
             indicatorPreScore=0.0
@@ -422,6 +424,7 @@ class ScreenMonitorService : Service() {
                 state.planeX,state.planeY,w,h
             )
             indicatorReacquisitionGate.reset()
+            indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=phaseNowMs
             indicatorRedCapturedAtElapsedMs=0L
             indicatorRedProcessedAtElapsedMs=0L
@@ -466,6 +469,7 @@ class ScreenMonitorService : Service() {
             // The restart path requires prior flight progress and fresh bet-ready OCR.
             indicatorRoundEndDetector.reset()
             indicatorReacquisitionGate.reset()
+            indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=0L
             indicatorWasLongRound=false
             indicatorPreScore=0.0
@@ -510,16 +514,35 @@ class ScreenMonitorService : Service() {
         val detectorEvidenceLost=indicatorPhaseMachine.isRoundActive &&
             currentIndicatorPhase!=IndicatorPhase.RED && !visualLive
         if(detectorEvidenceLost){
-            // Invalidate temporal evidence after even a one-frame miss. Preserve the
-            // per-round baseline, opening plane position and elapsed flight clock.
-            indicatorPreHold=0
-            indicatorPreScore=0.0
-            indicatorLastFrameAtMs=0L
-            indicatorChanges.clear()
+            // Keep the round's baseline and recent valid samples through a short
+            // visual dropout. The recovery gate still requires two stable frames;
+            // the evidence-continuity policy decides whether the gap is long enough
+            // to start a fresh temporal evidence epoch.
+            indicatorEvidenceContinuity.markMissing(phaseNowMs)
             indicatorPreDetected=false
             lastMove=0.0
             lastPlaneX=Float.NaN
             lastPlaneY=Float.NaN
+        }
+
+        if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition){
+            val recovery=indicatorEvidenceContinuity.recover(phaseNowMs)
+            if(recovery!=null){
+                if(recovery.shouldResetTemporalEvidence){
+                    indicatorPreHold=0
+                    indicatorPreScore=0.0
+                    indicatorLastFrameAtMs=0L
+                    indicatorChanges.clear()
+                }else{
+                    // Decay toward the round's opening baseline across the missing
+                    // interval instead of either trusting stale evidence or erasing it.
+                    indicatorPreScore=indicatorBaselineScore+
+                        (indicatorPreScore-indicatorBaselineScore)*recovery.scoreRetention
+                    indicatorPreHold=(indicatorPreHold-recovery.holdDecaySteps).coerceAtLeast(0)
+                    // Start a fresh frame cadence after the two-frame reacquisition.
+                    indicatorLastFrameAtMs=phaseNowMs
+                }
+            }
         }
 
         indicatorRoundActive=indicatorPhaseMachine.isRoundActive
@@ -714,9 +737,9 @@ class ScreenMonitorService : Service() {
             debugEvidence = evidenceBuilding
 
             if(isLongRound && !indicatorWasLongRound){
-                // Do not carry pre-boundary short/medium evidence into the
-                // independent long-round confirmation streak.
-                indicatorPreHold=0
+                // Keep at most one prior confirmation; the current frame must
+                // still satisfy the long-round checks before the hold can reach 2.
+                indicatorPreHold=PreFlyTiming.carryIntoLongRoundHold(indicatorPreHold)
             }
             indicatorWasLongRound=isLongRound
             val requiredConfirmations=PreFlyTiming.requiredConfirmations(
@@ -770,11 +793,11 @@ class ScreenMonitorService : Service() {
                 }
             }
         }else if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
-            // Do not accumulate evidence during a miss or either fresh reacquisition
-            // frame. The round clock and learned baseline remain intact.
-            indicatorPreHold=0
-            indicatorLastFrameAtMs=0L
-            if(skipForReacquisition) indicatorChanges.clear()
+            // A missing frame or either stable reacquisition frame contributes no
+            // new score. Keep prior evidence bounded by the recovery policy above.
+            if(indicatorPhaseMachine.isRoundActive && !visualLive){
+                indicatorEvidenceContinuity.markMissing(phaseNowMs)
+            }
         }
 
         // Round video recording, saving, and post-round analysis are intentionally

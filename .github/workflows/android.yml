@@ -10,7 +10,7 @@ on:
   push:
     branches: [ main, fix/long-round-pre-fly-timing-20261122, fix/any-five-of-six-build262 ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, fix/any-five-of-six-build262 ]
   workflow_dispatch:
 
 jobs:

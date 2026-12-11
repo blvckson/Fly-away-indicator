@@ -362,6 +362,8 @@ class ScreenMonitorService : Service() {
         // timestamp, not the later time at which OCR/visual analysis finishes.
         val phaseNowMs=capturedAtElapsedMs
         val wallNowMs=System.currentTimeMillis()
+        val roundResultLayoutVisible =
+            AviatorRoundLayoutPolicy.isResultLayout(textEvidence, wallNowMs)
         val previousIndicatorPhase=indicatorPhaseMachine.phase
         val previousRoundStartGeneration=indicatorPhaseMachine.roundStartGeneration
         val previousRoundEndGeneration=indicatorPhaseMachine.roundEndGeneration
@@ -374,7 +376,8 @@ class ScreenMonitorService : Service() {
         val fallbackEndConfirmed=wasRoundActive && !inferredRoundRestart &&
             indicatorRoundEndDetector.isConfirmed(phaseNowMs,wallNowMs,textEvidence)
         val endConfirmed=inferredRoundRestart ||
-            (!visualLive && (textEvidence.endConfirmed || fallbackEndConfirmed))
+            textEvidence.endConfirmed ||
+            (fallbackEndConfirmed && (!visualLive || roundResultLayoutVisible))
         val aviatorScreenPresent=visualLive || endConfirmed ||
             textVerifier.isAviatorScreenVisible(wallNowMs)
         indicatorPhaseMachine.observeScreenPresence(aviatorScreenPresent,nowMs=phaseNowMs)
@@ -559,7 +562,7 @@ class ScreenMonitorService : Service() {
         var debugEvidence=false
         var debugIndependentSignals=0
 
-        if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition){
+        if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition && !roundResultLayoutVisible){
             indicatorFrames++
             // Keep trend samples strictly within this confirmed round. The opening
             // frame is retained instead of being discarded by the BLACK -> GREEN reset.
@@ -612,7 +615,7 @@ class ScreenMonitorService : Service() {
 
             // Two opening observations allow very short rounds to be evaluated
             // earlier. A two-sample baseline uses a stricter, three-signal path.
-            if(indicatorBaseline.size<2){
+            if(PreFlyTiming.shouldCollectOpeningBaseline(indicatorBaseline.size)){
                 indicatorBaseline.addLast(candidate)
                 indicatorBaselineScore=PreFlyTiming.medianBaseline(indicatorBaseline.toList())
             }
@@ -649,23 +652,26 @@ class ScreenMonitorService : Service() {
             // six warning checks below are evaluated only after a real round has
             // enough opening samples and measured aircraft travel.
             val isLongRound=roundElapsedMs>=PreFlyTiming.LONG_ROUND_THRESHOLD_MS
-            val fastShortPathReady = !isLongRound &&
-                baselineSampleCount in 2..4 &&
-                indicatorFrames >= 5 &&
-                indicatorFlightProgress >= 0.08
-            val normalPathReady = !isLongRound &&
-                baselineReady &&
-                baselineSampleCount >= 3 &&
-                indicatorFrames >= 8 &&
-                indicatorFlightProgress >= 0.18
+            val ultraShortPathReady = PreFlyTiming.isUltraShortPathReady(
+                roundElapsedMs, baselineSampleCount, indicatorFrames, indicatorFlightProgress
+            )
+            val fastShortPathReady = PreFlyTiming.isFastShortPathReady(
+                isLongRound, baselineSampleCount, indicatorFrames, indicatorFlightProgress
+            )
+            val normalPathReady = PreFlyTiming.isNormalPathReady(
+                isLongRound, baselineReady, baselineSampleCount, indicatorFrames,
+                indicatorFlightProgress
+            )
+            val useUltraShortThresholds = ultraShortPathReady && !normalPathReady
             val longPathReady = isLongRound &&
                 baselineReady &&
                 baselineSampleCount >= 2 &&
                 indicatorFrames >= 16 &&
                 indicatorFlightProgress >= 0.08
             val warningPathReady = !roundResumed &&
-                (fastShortPathReady || normalPathReady || longPathReady)
-            val useFastShortThresholds = fastShortPathReady && !normalPathReady
+                (ultraShortPathReady || fastShortPathReady || normalPathReady || longPathReady)
+            val useFastShortThresholds =
+                fastShortPathReady && !normalPathReady && !useUltraShortThresholds
 
             // The requested six checks are independent warning requirements:
             // visual trend, rise above the opening baseline, candidate score,
@@ -675,21 +681,25 @@ class ScreenMonitorService : Service() {
             val baselineRise = candidate - indicatorBaselineScore
             val trendCheck = when {
                 isLongRound -> signals.trend >= 0.58
+                useUltraShortThresholds -> signals.trend >= 0.62
                 useFastShortThresholds -> signals.trend >= 0.76
                 else -> signals.trend >= 0.62
             }
             val baselineRiseCheck = when {
                 isLongRound -> baselineRise >= max(0.01, indicatorBaselineScore * 0.05)
+                useUltraShortThresholds -> baselineRise >= 0.025
                 useFastShortThresholds -> baselineRise >= 0.075
                 else -> baselineRise >= 0.06
             }
             val candidateScoreCheck = when {
                 isLongRound -> candidate >= max(0.18, indicatorBaselineScore)
+                useUltraShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.05)
                 useFastShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.25)
                 else -> candidate >= max(0.34, indicatorBaselineScore * 1.28)
             }
             val smoothedScoreCheck = when {
                 isLongRound -> indicatorPreScore >= max(0.20, indicatorBaselineScore)
+                useUltraShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.02)
                 useFastShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.06)
                 else -> indicatorPreScore >= max(0.40, indicatorBaselineScore + 0.05)
             }
@@ -728,7 +738,7 @@ class ScreenMonitorService : Service() {
                 val independentBehaviourEvidence =
                     planeEvidence || movementEvidence || multiplierEvidence
                 val pairedEvidence = visualEvidence && independentBehaviourEvidence
-                independentSignals >= (if (useFastShortThresholds) 3 else 2) &&
+                independentSignals >= (if (useUltraShortThresholds || useFastShortThresholds) 3 else 2) &&
                     pairedEvidence
             }
 

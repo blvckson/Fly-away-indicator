@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  * The first candidate frame is retained while confirmation is pending.
  */
 internal class IndicatorRoundEndDetector(
-    private val requiredPlaneAbsenceMs: Long = 2_400L,
+    private val requiredPlaneAbsenceMs: Long = 700L,
     private val maximumTextAgeMs: Long = 1_200L,
     private val requiredBetReadyTextSamples: Int = 2,
     private val minimumRestartAbsenceMs: Long = 500L,

@@ -40,10 +40,10 @@ class IndicatorRoundEndDetectorTest {
         establishCandidate(detector)
         val evidence = readyEvidence(11_900L)
 
-        // Plane absence began at 1,100 ms. At 3,499 ms it is still 1 ms
-        // short of the 2.4-second safety window; at 3,500 ms it is confirmed.
-        assertFalse(detector.isConfirmed(3_499L, 12_500L, evidence))
-        assertTrue(detector.isConfirmed(3_500L, 12_500L, evidence))
+        // Plane absence began at 1,100 ms. The result layout must be confirmed
+        // only after the 700ms absence window and two distinct fresh OCR samples.
+        assertFalse(detector.isConfirmed(1_799L, 12_500L, evidence))
+        assertTrue(detector.isConfirmed(1_800L, 12_500L, evidence))
     }
 
     @Test
@@ -478,12 +478,12 @@ class IndicatorRoundEndDetectorTest {
         detector.observeFrame(1_400L, 10_400L, false, firstStageReadyEvidence(10_400L))
 
         val current = firstStageReadyEvidence(12_500L)
-        detector.observeFrame(3_499L, 12_500L, false, current)
-        assertFalse(detector.isConfirmed(3_499L, 12_500L, current))
+        detector.observeFrame(1_799L, 12_500L, false, current)
+        assertFalse(detector.isConfirmed(1_799L, 12_500L, current))
 
         // Only the sustained absence gate releases the lock; the same valid
-        // result layout confirms at the 2.4-second boundary.
-        assertTrue(detector.isConfirmed(3_500L, 12_500L, current))
+        // result layout confirms at the 700ms boundary.
+        assertTrue(detector.isConfirmed(1_800L, 12_500L, current))
     }
 
 }

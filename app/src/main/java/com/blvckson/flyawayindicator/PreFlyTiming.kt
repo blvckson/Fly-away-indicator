@@ -31,6 +31,46 @@ internal object PreFlyTiming {
      * The long-round path uses elapsed time only; it never reads multiplier growth.
      */
     const val LONG_ROUND_THRESHOLD_MS = 17_000L
+    const val OPENING_BASELINE_SAMPLE_TARGET = 4
+    const val ULTRA_SHORT_WINDOW_MS = 2_500L
+
+    fun shouldCollectOpeningBaseline(sampleCount: Int): Boolean =
+        sampleCount < OPENING_BASELINE_SAMPLE_TARGET
+
+    fun isUltraShortPathReady(
+        roundElapsedMs: Long,
+        baselineSampleCount: Int,
+        roundFrameCount: Int,
+        flightProgress: Double
+    ): Boolean =
+        roundElapsedMs in 350L..ULTRA_SHORT_WINDOW_MS &&
+            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
+            roundFrameCount >= 5 &&
+            flightProgress >= 0.02
+
+    fun isFastShortPathReady(
+        isLongRound: Boolean,
+        baselineSampleCount: Int,
+        roundFrameCount: Int,
+        flightProgress: Double
+    ): Boolean =
+        !isLongRound &&
+            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
+            roundFrameCount >= 5 &&
+            flightProgress >= 0.08
+
+    fun isNormalPathReady(
+        isLongRound: Boolean,
+        baselineReady: Boolean,
+        baselineSampleCount: Int,
+        roundFrameCount: Int,
+        flightProgress: Double
+    ): Boolean =
+        !isLongRound &&
+            baselineReady &&
+            baselineSampleCount >= 3 &&
+            roundFrameCount >= 8 &&
+            flightProgress >= 0.18
 
     fun candidate(signals: PreFlySignals): Double =
         // Preserve the pre-existing Build 74 signal proportions in 88% of the

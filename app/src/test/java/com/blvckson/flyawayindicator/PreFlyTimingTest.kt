@@ -7,6 +7,69 @@ import org.junit.Test
 
 class PreFlyTimingTest {
     @Test
+    fun openingBaselineCollectsFourIndependentSamples() {
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(0))
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(1))
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(2))
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(3))
+        assertFalse(PreFlyTiming.shouldCollectOpeningBaseline(4))
+        assertFalse(PreFlyTiming.shouldCollectOpeningBaseline(12))
+    }
+
+    @Test
+    fun ultraShortRoundCanEnterEarlyPathWithMeasuredButSmallerAircraftTravel() {
+        assertTrue(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 650L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.039
+        ))
+        assertFalse(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 200L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.039
+        ))
+        assertFalse(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 650L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.019
+        ))
+        assertFalse(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 2_501L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.039
+        ))
+    }
+
+    @Test
+    fun normalShortAndMediumPathBecomesReachableAfterOpeningCalibration() {
+        assertTrue(PreFlyTiming.isNormalPathReady(
+            isLongRound = false,
+            baselineReady = true,
+            baselineSampleCount = 4,
+            roundFrameCount = 8,
+            flightProgress = 0.18
+        ))
+        assertFalse(PreFlyTiming.isNormalPathReady(
+            isLongRound = false,
+            baselineReady = true,
+            baselineSampleCount = 2,
+            roundFrameCount = 8,
+            flightProgress = 0.18
+        ))
+        assertFalse(PreFlyTiming.isNormalPathReady(
+            isLongRound = false,
+            baselineReady = true,
+            baselineSampleCount = 4,
+            roundFrameCount = 8,
+            flightProgress = 0.17
+        ))
+    }
+
+    @Test
     fun medianBaselineIgnoresOneLargeOpeningSpike() {
         assertEquals(0.115, PreFlyTiming.medianBaseline(listOf(0.10, 0.11, 0.12, 0.99)), 0.000001)
     }

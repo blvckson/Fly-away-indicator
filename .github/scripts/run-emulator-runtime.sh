@@ -40,6 +40,12 @@ run_gradle_with_retry connectedDebugAndroidTest -x installDebug -x installDebugA
 test_result=$?
 set -e
 
-mkdir -p app/build/reports/androidTests/connected
+mkdir -p app/build/reports/androidTests/connected app/build/reports/aviator-timing
 adb pull /sdcard/aviator-replay-failure.png app/build/reports/androidTests/connected/aviator-replay-failure.png || true
+# Export the per-round warning timing measurements from app-private storage.
+# This avoids Android 8.1 shared-storage path and mount differences.
+adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing.csv \
+  > app/build/reports/aviator-timing/warning-timing.csv || true
+adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing-summary.txt \
+  > app/build/reports/aviator-timing/warning-timing-summary.txt || true
 exit "$test_result"

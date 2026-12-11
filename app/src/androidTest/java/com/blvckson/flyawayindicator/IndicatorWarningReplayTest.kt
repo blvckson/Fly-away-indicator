@@ -17,6 +17,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -30,7 +31,33 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 @RunWith(AndroidJUnit4::class)
 class IndicatorWarningReplayTest {
-    private data class StatusEvent(val status: String, val atMs: Long)
+    private data class StatusEvent(
+        val status: String,
+        /** Capture-clock timestamp for the frame that caused the status transition. */
+        val atMs: Long,
+        val processedAtMs: Long,
+        /** Main-thread timestamp taken after the app UI state has been updated. */
+        val uiUpdatedAtMs: Long,
+        val observedAtMs: Long,
+        val queueDelayMs: Long,
+        val processingMs: Long
+    )
+
+    private data class DebugFrameSample(
+        val atMs: Long,
+        val phase: String,
+        val roundActive: Boolean,
+        val roundStartGeneration: Long,
+        val roundEndGeneration: Long,
+        val roundElapsedMs: Long,
+        val captureFrames: Long,
+        val processedFrames: Long,
+        val queueReplacements: Long,
+        val captureErrors: Long,
+        val processingErrors: Long,
+        val frameProcessingMs: Long,
+        val frameQueueDelayMs: Long
+    )
 
     private data class RoundCase(
         val name: String,
@@ -45,12 +72,48 @@ class IndicatorWarningReplayTest {
         val device = UiDevice.getInstance(instrumentation)
         val events = CopyOnWriteArrayList<StatusEvent>()
         val diagnostics = CopyOnWriteArrayList<String>()
+        val frameSamples = CopyOnWriteArrayList<DebugFrameSample>()
         val replayLifecycleEvents = CopyOnWriteArrayList<String>()
         val overlayHiddenAt = CopyOnWriteArrayList<Long>()
         val roundStartAcks = CopyOnWriteArrayList<Long>()
+        // Internal app storage is reliably accessible to adb run-as on Android 8.1.
+        val timingReportDirectory = File(targetContext.filesDir, "test-reports")
+        timingReportDirectory.mkdirs()
+        val timingReport = File(timingReportDirectory, "warning-timing.csv")
+        val timingSummaryReport = File(timingReportDirectory, "warning-timing-summary.txt")
+        timingReport.writeText(
+            "round,duration_ms,signal_at_ms,warning_capture_elapsed_ms," +
+                "warning_processed_elapsed_ms,warning_ui_updated_elapsed_ms,warning_observed_elapsed_ms," +
+                "signal_delay_ms,ui_signal_delay_ms,round_elapsed_ms,warning_lead_ms," +
+                "ui_round_elapsed_ms,ui_warning_lead_ms,ui_update_delay_ms," +
+                "queue_delay_ms,analysis_ms,capture_to_decision_ms,broadcast_delivery_ms," +
+                "capture_to_observed_ms\n"
+        )
+        val signalDelays = mutableListOf<Long>()
+        val captureToDecisionLatencies = mutableListOf<Long>()
+        val queueDelays = mutableListOf<Long>()
+        val analysisDurations = mutableListOf<Long>()
+        val uiUpdateDelays = mutableListOf<Long>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action == ScreenMonitorService.ACTION_DEBUG_FRAME) {
+                    frameSamples.add(
+                        DebugFrameSample(
+                            atMs = SystemClock.elapsedRealtime(),
+                            phase = intent.getStringExtra("phase").orEmpty(),
+                            roundActive = intent.getBooleanExtra("roundActive", false),
+                            roundStartGeneration = intent.getLongExtra("roundStartGeneration", 0L),
+                            roundEndGeneration = intent.getLongExtra("roundEndGeneration", 0L),
+                            roundElapsedMs = intent.getLongExtra("roundElapsedMs", 0L),
+                            captureFrames = intent.getLongExtra("captureFrames", 0L),
+                            processedFrames = intent.getLongExtra("processedFrames", 0L),
+                            queueReplacements = intent.getLongExtra("queueReplacements", 0L),
+                            captureErrors = intent.getLongExtra("captureFrameErrors", 0L),
+                            processingErrors = intent.getLongExtra("processingFrameErrors", 0L),
+                            frameProcessingMs = intent.getLongExtra("frameProcessingMs", 0L),
+                            frameQueueDelayMs = intent.getLongExtra("frameQueueDelayMs", 0L)
+                        )
+                    )
                     diagnostics.add(
                         "phase=${intent.getStringExtra("phase")}" +
                             " screenPresent=${intent.getBooleanExtra("screenPresent", false)}" +
@@ -116,7 +179,28 @@ class IndicatorWarningReplayTest {
                     return
                 }
                 val status = intent?.getStringExtra(ScreenMonitorService.EXTRA_STATUS) ?: return
-                events.add(StatusEvent(status, SystemClock.elapsedRealtime()))
+                val observedAtMs = SystemClock.elapsedRealtime()
+                events.add(
+                    StatusEvent(
+                        status = status,
+                        atMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_ELAPSED_MS, observedAtMs
+                        ),
+                        processedAtMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_PROCESSED_ELAPSED_MS, observedAtMs
+                        ),
+                        uiUpdatedAtMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_UI_UPDATED_ELAPSED_MS, observedAtMs
+                        ),
+                        observedAtMs = observedAtMs,
+                        queueDelayMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_QUEUE_DELAY_MS, 0L
+                        ),
+                        processingMs = intent.getLongExtra(
+                            ScreenMonitorService.EXTRA_EVENT_PROCESSING_MS, 0L
+                        )
+                    )
+                )
             }
         }
 
@@ -266,6 +350,7 @@ class IndicatorWarningReplayTest {
             for ((index, roundCase) in cases.withIndex()) {
                 val redCountBefore = events.count { it.status == "PRE-FLY-AWAY DETECTED" }
                 val diagnosticsBeforeRound = diagnostics.size
+                val frameSamplesBeforeRound = frameSamples.size
                 val previousStartGeneration = diagnostics.lastOrNull()
                     ?.let { debugLongField(it, "roundStartGeneration") } ?: 0L
                 val previousEndGeneration = diagnostics.lastOrNull()
@@ -344,6 +429,46 @@ class IndicatorWarningReplayTest {
                 val measuredSignalDelay = redEvent!!.atMs - (roundStartAt + roundCase.signalAtMs)
                 val measuredRoundElapsed = redEvent.atMs - roundStartAt
                 val warningLeadTime = roundCase.durationMs - measuredRoundElapsed
+                val uiSignalDelay = redEvent.uiUpdatedAtMs - (roundStartAt + roundCase.signalAtMs)
+                val uiRoundElapsed = redEvent.uiUpdatedAtMs - roundStartAt
+                val uiWarningLeadTime = roundCase.durationMs - uiRoundElapsed
+                val uiUpdateDelayMs =
+                    (redEvent.uiUpdatedAtMs - redEvent.processedAtMs).coerceAtLeast(0L)
+                val captureToDecisionLatencyMs =
+                    (redEvent.processedAtMs - redEvent.atMs).coerceAtLeast(0L)
+                val broadcastDeliveryLatencyMs =
+                    (redEvent.observedAtMs - redEvent.uiUpdatedAtMs).coerceAtLeast(0L)
+                val captureToObservedLatencyMs =
+                    (redEvent.observedAtMs - redEvent.atMs).coerceAtLeast(0L)
+
+                signalDelays.add(measuredSignalDelay)
+                captureToDecisionLatencies.add(captureToDecisionLatencyMs)
+                queueDelays.add(redEvent.queueDelayMs)
+                analysisDurations.add(redEvent.processingMs)
+                uiUpdateDelays.add(uiUpdateDelayMs)
+                timingReport.appendText(
+                    listOf(
+                        roundCase.name,
+                        roundCase.durationMs,
+                        roundCase.signalAtMs,
+                        redEvent.atMs,
+                        redEvent.processedAtMs,
+                        redEvent.uiUpdatedAtMs,
+                        redEvent.observedAtMs,
+                        measuredSignalDelay,
+                        uiSignalDelay,
+                        measuredRoundElapsed,
+                        warningLeadTime,
+                        uiRoundElapsed,
+                        uiWarningLeadTime,
+                        uiUpdateDelayMs,
+                        redEvent.queueDelayMs,
+                        redEvent.processingMs,
+                        captureToDecisionLatencyMs,
+                        broadcastDeliveryLatencyMs,
+                        captureToObservedLatencyMs
+                    ).joinToString(",") + "\n"
+                )
 
                 assertTrue(
                     "${roundCase.name}: RED appeared before the injected pre-fly signal. " +
@@ -361,6 +486,21 @@ class IndicatorWarningReplayTest {
                         "lead=${warningLeadTime}ms; " +
                         "roundTrace=${diagnostics.filter { it.contains("round=true") }.takeLast(45).joinToString(" | ")}",
                     warningLeadTime >= 500L
+                )
+                assertTrue(
+                    "${roundCase.name}: the overlay UI update was delayed after the warning decision. " +
+                        "uiUpdateDelay=${uiUpdateDelayMs}ms",
+                    uiUpdateDelayMs <= 1_000L
+                )
+                assertTrue(
+                    "${roundCase.name}: the UI warning state was updated too late after the injected pre-fly signal. " +
+                        "uiSignalDelay=${uiSignalDelay}ms",
+                    uiSignalDelay >= 0L && uiSignalDelay <= 4_500L
+                )
+                assertTrue(
+                    "${roundCase.name}: UI-updated RED did not precede fly-away by at least 500ms. " +
+                        "uiLead=${uiWarningLeadTime}ms",
+                    uiWarningLeadTime >= 500L
                 )
 
                 val greenAgain = awaitStatus(
@@ -395,6 +535,41 @@ class IndicatorWarningReplayTest {
                         "roundFrames=${diagnostics.drop(diagnosticsBeforeRound).takeLast(35).joinToString(" | ")}",
                     roundEndConfirmed
                 )
+
+                // The visible warning is only one part of performance. Require
+                // continuous monitor heartbeats while this round is active, and
+                // fail on capture/processing errors or stale queued frames.
+                val activeFrameSamples = frameSamples.drop(frameSamplesBeforeRound).filter {
+                    it.roundActive &&
+                        it.roundStartGeneration == previousStartGeneration + 1L
+                }
+                val minimumHeartbeats = (roundCase.durationMs / 1_000L).toInt().coerceAtLeast(1)
+                assertTrue(
+                    "${roundCase.name}: too few monitor heartbeats for full-round coverage. " +
+                        "expectedAtLeast=$minimumHeartbeats actual=${activeFrameSamples.size}; " +
+                        "recent=${activeFrameSamples.takeLast(20)}",
+                    activeFrameSamples.size >= minimumHeartbeats
+                )
+                val maximumFrameGapMs = activeFrameSamples.zipWithNext()
+                    .maxOfOrNull { (first, second) -> second.atMs - first.atMs } ?: Long.MAX_VALUE
+                assertTrue(
+                    "${roundCase.name}: frame monitoring stalled during the round. " +
+                        "maximumGapMs=$maximumFrameGapMs; recent=${activeFrameSamples.takeLast(20)}",
+                    maximumFrameGapMs <= 1_500L
+                )
+                assertTrue(
+                    "${roundCase.name}: capture or frame analysis reported an error. " +
+                        "samples=${activeFrameSamples.takeLast(20)}",
+                    activeFrameSamples.none {
+                        it.captureErrors > 0L || it.processingErrors > 0L
+                    }
+                )
+                assertTrue(
+                    "${roundCase.name}: latest-frame queue delivered stale frames. " +
+                        "samples=${activeFrameSamples.takeLast(20)}",
+                    activeFrameSamples.all { it.frameQueueDelayMs <= 750L }
+                )
+
                 if (index < cases.lastIndex) {
                     // Model the real between-round betting screen: the Aviator screen
                     // stays present and GREEN, but there is no live aircraft. Let the
@@ -449,6 +624,13 @@ class IndicatorWarningReplayTest {
                         " signalDelayMs=${measuredSignalDelay}" +
                         " redAtRoundMs=${measuredRoundElapsed}" +
                         " warningLeadMs=${warningLeadTime}" +
+                        " uiSignalDelayMs=${uiSignalDelay}" +
+                        " uiLeadMs=${uiWarningLeadTime}" +
+                        " uiUpdateDelayMs=${uiUpdateDelayMs}" +
+                        " captureToDecisionMs=${captureToDecisionLatencyMs}" +
+                        " queueDelayMs=${redEvent.queueDelayMs}" +
+                        " analysisMs=${redEvent.processingMs}" +
+                        " broadcastDeliveryMs=${broadcastDeliveryLatencyMs}" +
                         " redCount=${redCountAfter - redCountBefore}" +
                         " greenReturned=true"
                 )
@@ -482,6 +664,33 @@ class IndicatorWarningReplayTest {
                 blackAfterLeavingScreen
             )
         } finally {
+            try {
+                val sortedSignalDelays = signalDelays.sorted()
+                val medianSignalDelay = if (sortedSignalDelays.isEmpty()) 0.0 else {
+                    val middle = sortedSignalDelays.size / 2
+                    if (sortedSignalDelays.size % 2 == 0) {
+                        (sortedSignalDelays[middle - 1] + sortedSignalDelays[middle]) / 2.0
+                    } else sortedSignalDelays[middle].toDouble()
+                }
+                fun average(values: List<Long>): Double =
+                    if (values.isEmpty()) 0.0 else values.average()
+                timingSummaryReport.writeText(
+                    "rounds_recorded=${signalDelays.size}\n" +
+                        "signal_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(signalDelays))}\n" +
+                        "signal_delay_median_ms=${"%.1f".format(java.util.Locale.US, medianSignalDelay)}\n" +
+                        "signal_delay_max_ms=${signalDelays.maxOrNull() ?: 0L}\n" +
+                        "capture_to_decision_mean_ms=${"%.1f".format(java.util.Locale.US, average(captureToDecisionLatencies))}\n" +
+                        "capture_to_decision_max_ms=${captureToDecisionLatencies.maxOrNull() ?: 0L}\n" +
+                        "ui_update_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(uiUpdateDelays))}\n" +
+                        "ui_update_delay_max_ms=${uiUpdateDelays.maxOrNull() ?: 0L}\n" +
+                        "queue_delay_mean_ms=${"%.1f".format(java.util.Locale.US, average(queueDelays))}\n" +
+                        "queue_delay_max_ms=${queueDelays.maxOrNull() ?: 0L}\n" +
+                        "analysis_mean_ms=${"%.1f".format(java.util.Locale.US, average(analysisDurations))}\n" +
+                        "analysis_max_ms=${analysisDurations.maxOrNull() ?: 0L}\n"
+                )
+            } catch (_: Throwable) {
+                // Preserve the test outcome if the emulator cannot write optional timing artifacts.
+            }
             try { mainScenario?.close() } catch (_: Throwable) {}
             try { targetContext.stopService(Intent(targetContext, ScreenMonitorService::class.java)) } catch (_: Throwable) {}
             try { targetContext.unregisterReceiver(receiver) } catch (_: Throwable) {}

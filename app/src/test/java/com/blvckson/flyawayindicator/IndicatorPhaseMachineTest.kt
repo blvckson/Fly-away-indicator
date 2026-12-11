@@ -60,6 +60,37 @@ class IndicatorPhaseMachineTest {
     }
 
     @Test
+    fun captureTimeAndVisibleRedWindowUseSeparateClocks() {
+        val machine = IndicatorPhaseMachine(redVisibleDurationMs = 1_200L)
+
+        // The monitor accepts the live frame on its capture clock, while the
+        // visible alert timer starts only when analysis has actually raised RED.
+        machine.observeLive(
+            visualLive = true, endConfirmed = false,
+            nowMs = 1_000L, displayNowMs = 1_350L
+        )
+        assertEquals(
+            IndicatorPhase.RED,
+            machine.markPreFlyAway(nowMs = 5_100L, displayNowMs = 5_450L)
+        )
+
+        assertEquals(
+            IndicatorPhase.RED,
+            machine.observeLive(
+                visualLive = true, endConfirmed = false,
+                nowMs = 6_299L, displayNowMs = 6_649L
+            )
+        )
+        assertEquals(
+            IndicatorPhase.GREEN,
+            machine.observeLive(
+                visualLive = true, endConfirmed = false,
+                nowMs = 6_300L, displayNowMs = 6_650L
+            )
+        )
+    }
+
+    @Test
     fun redAutomaticallyReturnsToGreenWithoutRearmingTheRound() {
         val machine = IndicatorPhaseMachine(redVisibleDurationMs = 1_200L)
         machine.observeLive(visualLive = true, endConfirmed = false, nowMs = 1_000L)

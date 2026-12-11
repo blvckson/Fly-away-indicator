@@ -24,6 +24,14 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 class ScreenMonitorService : Service() {
+    private data class CapturedFrame(
+        val bitmap: Bitmap,
+        val width: Int,
+        val height: Int,
+        val densityDpi: Int,
+        val capturedAtElapsedMs: Long
+    )
+
     companion object {
         const val ACTION_STATUS="com.blvckson.flyawayindicator.STATUS"
         const val ACTION_DEBUG_FRAME="com.blvckson.flyawayindicator.DEBUG_FRAME"
@@ -34,6 +42,11 @@ class ScreenMonitorService : Service() {
         const val EXTRA_STATEMENT="statement"
         const val EXTRA_ROUNDS="rounds"
         const val EXTRA_RED="red"
+        const val EXTRA_EVENT_ELAPSED_MS="event_elapsed_ms"
+        const val EXTRA_EVENT_PROCESSED_ELAPSED_MS="event_processed_elapsed_ms"
+        const val EXTRA_EVENT_QUEUE_DELAY_MS="event_queue_delay_ms"
+        const val EXTRA_EVENT_PROCESSING_MS="event_processing_ms"
+        const val EXTRA_EVENT_UI_UPDATED_ELAPSED_MS="event_ui_updated_elapsed_ms"
         const val ACTION_SHOW_OVERLAY="com.blvckson.flyawayindicator.SHOW_OVERLAY"
     }
 
@@ -54,6 +67,9 @@ class ScreenMonitorService : Service() {
     private lateinit var store:RoundRecordStore
     private val thread=HandlerThread("FlyAwayCapture",Process.THREAD_PRIORITY_DISPLAY)
     private lateinit var handler:Handler
+    private val frameAnalysisThread=HandlerThread("FlyAwayFrameAnalysis",Process.THREAD_PRIORITY_DISPLAY)
+    private lateinit var frameAnalysisHandler:Handler
+    private lateinit var frameQueue:LatestFrameQueue<CapturedFrame>
     private lateinit var main:Handler
     private var overlay:TextView?=null
     private var preview:ImageView?=null
@@ -117,8 +133,21 @@ class ScreenMonitorService : Service() {
     private var indicatorFlightProgress=0.0
     private var lastIndicatorSignalReport="Signal indices /100 — awaiting first live-round sample."
     private var latchedRedSignalReport=""
-    // Debug-build-only telemetry for calibrating the synthetic warning replay.
+    // Debug-build-only telemetry for round replay and capture-pipeline health.
     private var lastDebugFrameBroadcastAtMs=0L
+    @Volatile private var capturedFrameCount=0L
+    @Volatile private var processedFrameCount=0L
+    @Volatile private var captureFrameErrors=0L
+    @Volatile private var processingFrameErrors=0L
+    @Volatile private var lastFrameProcessingDurationMs=0L
+    @Volatile private var lastFrameQueueDelayMs=0L
+    @Volatile private var lastFrameProcessingStartedAtElapsedMs=0L
+    private var indicatorRedCapturedAtElapsedMs=0L
+    private var indicatorRedProcessedAtElapsedMs=0L
+    private var indicatorRedQueueDelayMs=0L
+    private var indicatorRedProcessingMs=0L
+    @Volatile private var lastCaptureFrameError=""
+    @Volatile private var lastProcessingFrameError=""
     private val debugCommandReceiver=object : android.content.BroadcastReceiver(){
         override fun onReceive(context:android.content.Context?,intent:Intent?){
             if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0) return
@@ -138,6 +167,37 @@ class ScreenMonitorService : Service() {
         analysisHandler=Handler(analysisThread.looper)
         thread.start()
         handler=Handler(thread.looper)
+        frameAnalysisThread.start()
+        frameAnalysisHandler=Handler(frameAnalysisThread.looper)
+        frameQueue=LatestFrameQueue(
+            scheduleDrain = { drain ->
+                if (!frameAnalysisHandler.post { drain() }) {
+                    throw IllegalStateException("Frame-analysis handler is not accepting work.")
+                }
+            },
+            discard = { captured -> captured.bitmap.recycle() },
+            process = { captured ->
+                val startedAt=SystemClock.elapsedRealtime()
+                lastFrameProcessingStartedAtElapsedMs=startedAt
+                lastFrameQueueDelayMs=(startedAt-captured.capturedAtElapsedMs).coerceAtLeast(0L)
+                try {
+                    updateLivePreview(captured.bitmap)
+                    processFrame(
+                        captured.bitmap,captured.width,captured.height,captured.densityDpi,
+                        captured.capturedAtElapsedMs
+                    )
+                    processedFrameCount++
+                } finally {
+                    lastFrameProcessingDurationMs=
+                        (SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(0L)
+                }
+            },
+            onFailure = { failure ->
+                processingFrameErrors++
+                lastProcessingFrameError=
+                    "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
+            }
+        )
         main=Handler(Looper.getMainLooper())
         val debugFilter = android.content.IntentFilter(ACTION_DEBUG_HIDE_PREVIEW).apply {
             addAction(ACTION_DEBUG_HIDE_OVERLAY)
@@ -193,32 +253,69 @@ class ScreenMonitorService : Service() {
     }
 
     private fun startCapture(){
-        if(reader!=null)return
-        val m=resources.displayMetrics
-        val w=m.widthPixels
-        val h=m.heightPixels
+        if(reader!=null || projection==null)return
+        val metrics=resources.displayMetrics
+        val w=metrics.widthPixels
+        val h=metrics.heightPixels
+        val densityDpi=metrics.densityDpi
         reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
         reader!!.setOnImageAvailableListener({ir->
-            val image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+            var image:android.media.Image?=null
+            var rawBitmap:Bitmap?=null
+            var frameBitmap:Bitmap?=null
             try{
-                val p=image.planes[0]
-                val row=p.rowStride
-                val stride=p.pixelStride
+                image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+                // Capture time is recorded immediately after ImageReader delivery,
+                // before bitmap copying or waiting for the analysis worker.
+                val captureTimestampElapsedMs=SystemClock.elapsedRealtime()
+                val plane=image.planes[0]
+                val row=plane.rowStride
+                val stride=plane.pixelStride
                 val padded=w+(row-stride*w)/stride
-                val raw=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
-                p.buffer.rewind()
-                raw.copyPixelsFromBuffer(p.buffer)
-                val frame=if(padded==w) raw else Bitmap.createBitmap(raw,0,0,w,h)
-                if(frame!==raw)raw.recycle()
-                updateLivePreview(frame)
-                processFrame(frame,w,h,m.densityDpi)
-                frame.recycle()
-            }catch(_:Throwable){}finally{image.close()}
+                rawBitmap=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
+                plane.buffer.rewind()
+                rawBitmap!!.copyPixelsFromBuffer(plane.buffer)
+
+                val readyBitmap=if(padded==w){
+                    rawBitmap!!.also { rawBitmap=null }
+                }else{
+                    Bitmap.createBitmap(rawBitmap!!,0,0,w,h).also {
+                        rawBitmap!!.recycle()
+                        rawBitmap=null
+                    }
+                }
+                frameBitmap=readyBitmap
+                capturedFrameCount++
+                val captured=CapturedFrame(
+                    bitmap=readyBitmap,
+                    width=w,
+                    height=h,
+                    densityDpi=densityDpi,
+                    capturedAtElapsedMs=captureTimestampElapsedMs
+                )
+                // Ownership transfers to the bounded queue; the capture callback can
+                // close the Image immediately instead of waiting for OCR and scoring.
+                frameBitmap=null
+                frameQueue.offer(captured)
+            }catch(failure:Throwable){
+                captureFrameErrors++
+                lastCaptureFrameError=
+                    "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
+            }finally{
+                frameBitmap?.recycle()
+                rawBitmap?.recycle()
+                image?.close()
+            }
         },handler)
-        projection?.createVirtualDisplay("FlyAwayAnalysis",w,h,m.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler)
+        projection?.createVirtualDisplay(
+            "FlyAwayAnalysis",w,h,densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler
+        )
     }
 
-    private fun processFrame(frame:Bitmap,w:Int,h:Int,density:Int){
+    private fun processFrame(
+        frame:Bitmap,w:Int,h:Int,density:Int,capturedAtElapsedMs:Long
+    ){
         textVerifier.inspect(frame)
         val textEvidence=textVerifier.evidence()
         val multiplierAppearance=if(multiplierBehaviourTracker.needsSample(textEvidence.observedAtMillis)) {
@@ -257,28 +354,33 @@ class ScreenMonitorService : Service() {
         // The aircraft/game detector already confirms consecutive live frames.
         // Use one phase controller so no second counter or OCR cooldown delays
         // BLACK -> GREEN, and so stale end-text cannot block the following round.
-        val phaseNowMs=SystemClock.elapsedRealtime()
+        // All round-relative timing and signal cadence use the frame's capture
+        // timestamp, not the later time at which OCR/visual analysis finishes.
+        val phaseNowMs=capturedAtElapsedMs
         val wallNowMs=System.currentTimeMillis()
         val previousIndicatorPhase=indicatorPhaseMachine.phase
         val previousRoundStartGeneration=indicatorPhaseMachine.roundStartGeneration
         val previousRoundEndGeneration=indicatorPhaseMachine.roundEndGeneration
         val wasRoundActive=indicatorPhaseMachine.isRoundActive
         val wasAviatorScreenActive=indicatorPhaseMachine.isAviatorScreenActive
-        if(wasRoundActive){
-            indicatorRoundEndDetector.observeFrame(
-                phaseNowMs,wallNowMs,planePresent,textEvidence
-            )
-        }
-        val fallbackEndConfirmed=wasRoundActive && indicatorRoundEndDetector.isConfirmed(
-            phaseNowMs,wallNowMs,textEvidence
+        val inferredRoundRestart=wasRoundActive && indicatorRoundEndDetector.observeFrame(
+            phaseNowMs,wallNowMs,planePresent,textEvidence,
+            state.planeX,state.planeY,w,h
         )
-        val endConfirmed=textEvidence.endConfirmed || fallbackEndConfirmed
+        val fallbackEndConfirmed=wasRoundActive && !inferredRoundRestart &&
+            indicatorRoundEndDetector.isConfirmed(phaseNowMs,wallNowMs,textEvidence)
+        val endConfirmed=inferredRoundRestart ||
+            (!visualLive && (textEvidence.endConfirmed || fallbackEndConfirmed))
         val aviatorScreenPresent=visualLive || endConfirmed ||
             textVerifier.isAviatorScreenVisible(wallNowMs)
         indicatorPhaseMachine.observeScreenPresence(aviatorScreenPresent,nowMs=phaseNowMs)
         val screenSessionEnded=wasAviatorScreenActive &&
             !indicatorPhaseMachine.isAviatorScreenActive
-        indicatorPhaseMachine.observeLive(visualLive,endConfirmed,nowMs=phaseNowMs)
+        indicatorPhaseMachine.observeLive(
+            visualLive,endConfirmed,
+            nowMs=phaseNowMs,
+            displayNowMs=SystemClock.elapsedRealtime()
+        )
         val roundStarted=indicatorPhaseMachine.roundStartGeneration!=previousRoundStartGeneration
         val roundEnded=indicatorPhaseMachine.roundEndGeneration!=previousRoundEndGeneration
         val currentIndicatorPhase=indicatorPhaseMachine.phase
@@ -315,9 +417,16 @@ class ScreenMonitorService : Service() {
         if(roundStarted){
             // Start fresh lifecycle helpers only for a genuinely new round. Seed
             // aircraft presence from this accepted live frame; do not reset on misses.
-            indicatorRoundEndDetector.beginRound(planePresent,textEvidence.observedAtMillis)
+            indicatorRoundEndDetector.beginRound(
+                planePresent,textEvidence.observedAtMillis,
+                state.planeX,state.planeY,w,h
+            )
             indicatorReacquisitionGate.reset()
             indicatorRoundStartedAtMs=phaseNowMs
+            indicatorRedCapturedAtElapsedMs=0L
+            indicatorRedProcessedAtElapsedMs=0L
+            indicatorRedQueueDelayMs=0L
+            indicatorRedProcessingMs=0L
             indicatorWasLongRound=false
             indicatorPreScore=0.0
             indicatorPreHold=0
@@ -352,8 +461,9 @@ class ScreenMonitorService : Service() {
             indicatorLastFrameAtMs=0L
             indicatorPreDetected=false
         }else if(roundEnded){
-            // OCR FLEW AWAY or the multi-signal fallback releases the round lock.
-            // Reset only now, never on a brief or isolated detector dropout.
+            // OCR FLEW AWAY, the sustained result-screen fallback, or a verified
+            // return to the opening aircraft position releases the round lock.
+            // The restart path requires prior flight progress and fresh bet-ready OCR.
             indicatorRoundEndDetector.reset()
             indicatorReacquisitionGate.reset()
             indicatorRoundStartedAtMs=0L
@@ -376,9 +486,18 @@ class ScreenMonitorService : Service() {
             lastPlaneX=Float.NaN
             lastPlaneY=Float.NaN
             // Keep the positively identified Aviator screen session latched.
-            // Only aircraft motion/live-frame history is per-round.
-            detector.resetRoundTracking()
-            multiplierBehaviourTracker.reset()
+            // A verified fast restart already includes the new aircraft frame, so
+            // clear only its previous motion baseline and retain live confirmation.
+            // For an OCR/absence-confirmed end, fully reset round tracking as before.
+            if(inferredRoundRestart) {
+                detector.resetRoundMotionBaseline()
+                // The current restart frame has already refreshed the multiplier
+                // appearance. Keep those fresh samples so the new flight can be
+                // accepted immediately; startRoundBaseline() reanchors them below.
+            } else {
+                detector.resetRoundTracking()
+                multiplierBehaviourTracker.reset()
+            }
         }
         val roundElapsedMs=if(indicatorRoundStartedAtMs>0L)
             (phaseNowMs-indicatorRoundStartedAtMs).coerceAtLeast(0L) else 0L
@@ -499,32 +618,128 @@ class ScreenMonitorService : Service() {
             }
             val independentSignals=PreFlyTiming.evidenceCount(signals)
             debugIndependentSignals=independentSignals
-            val preEvidence=!roundResumed && baselineReady && PreFlyTiming.isEvidence(
-                signals=signals,
-                candidate=candidate,
-                smoothedScore=indicatorPreScore,
-                baselineScore=indicatorBaselineScore,
-                baselineSampleCount=baselineSampleCount,
-                roundFrameCount=indicatorFrames,
-                flightProgress=indicatorFlightProgress,
-                roundElapsedMs=roundElapsedMs
-            )
-            debugEvidence=preEvidence
+
+            // Keep the established short/medium/long readiness safeguards. The
+            // six warning checks below are evaluated only after a real round has
+            // enough opening samples and measured aircraft travel.
             val isLongRound=roundElapsedMs>=PreFlyTiming.LONG_ROUND_THRESHOLD_MS
+            val fastShortPathReady = !isLongRound &&
+                baselineSampleCount in 2..4 &&
+                indicatorFrames >= 5 &&
+                indicatorFlightProgress >= 0.08
+            val normalPathReady = !isLongRound &&
+                baselineReady &&
+                baselineSampleCount >= 3 &&
+                indicatorFrames >= 8 &&
+                indicatorFlightProgress >= 0.18
+            val longPathReady = isLongRound &&
+                baselineReady &&
+                baselineSampleCount >= 2 &&
+                indicatorFrames >= 16 &&
+                indicatorFlightProgress >= 0.08
+            val warningPathReady = !roundResumed &&
+                (fastShortPathReady || normalPathReady || longPathReady)
+            val useFastShortThresholds = fastShortPathReady && !normalPathReady
+
+            // The requested six checks are independent warning requirements:
+            // visual trend, rise above the opening baseline, candidate score,
+            // smoothed pre-warning score, corroborating evidence, and persistence.
+            // The first five are scored for each round class using its existing
+            // Build-74 calibration; the sixth is the existing confirmation hold.
+            val baselineRise = candidate - indicatorBaselineScore
+            val trendCheck = when {
+                isLongRound -> signals.trend >= 0.58
+                useFastShortThresholds -> signals.trend >= 0.76
+                else -> signals.trend >= 0.62
+            }
+            val baselineRiseCheck = when {
+                isLongRound -> baselineRise >= max(0.01, indicatorBaselineScore * 0.05)
+                useFastShortThresholds -> baselineRise >= 0.075
+                else -> baselineRise >= 0.06
+            }
+            val candidateScoreCheck = when {
+                isLongRound -> candidate >= max(0.18, indicatorBaselineScore)
+                useFastShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.25)
+                else -> candidate >= max(0.34, indicatorBaselineScore * 1.28)
+            }
+            val smoothedScoreCheck = when {
+                isLongRound -> indicatorPreScore >= max(0.20, indicatorBaselineScore)
+                useFastShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.06)
+                else -> indicatorPreScore >= max(0.40, indicatorBaselineScore + 0.05)
+            }
+
+            val corroborationCheck = if (isLongRound) {
+                val longTrend = signals.trend >= 0.58
+                val longCentral = signals.central >= 0.10
+                val longPlane = signals.plane >= 0.08
+                val longMovement = signals.movement >= 0.06
+                val longMultiplier = signals.multiplier >= 0.10
+                val longCount =
+                    (if (longTrend) 1 else 0) +
+                    (if (longCentral) 1 else 0) +
+                    (if (longPlane) 1 else 0) +
+                    (if (longMovement) 1 else 0) +
+                    (if (longMultiplier) 1 else 0)
+                val longPaired =
+                    (longTrend && (longCentral || longPlane || longMovement || longMultiplier)) ||
+                    (longCentral && (longPlane || longMovement || longMultiplier)) ||
+                    (longMovement && (longPlane || longMultiplier)) ||
+                    (longPlane && longMultiplier)
+                val longVisual = longTrend || longCentral
+                val longAircraft = longPlane || longMovement
+                longCount >= 2 && longPaired && longVisual &&
+                    (longAircraft || longMultiplier)
+            } else {
+                val trendEvidence = signals.trend >= 0.62
+                val centralEvidence = signals.central >= 0.13
+                val planeEvidence = signals.plane >= 0.10
+                val movementEvidence = signals.movement >= 0.11
+                val multiplierEvidence = signals.multiplier >= 0.12
+                val pairedEvidence =
+                    (trendEvidence && (centralEvidence || planeEvidence || movementEvidence || multiplierEvidence)) ||
+                    (centralEvidence && (planeEvidence || movementEvidence || multiplierEvidence)) ||
+                    (movementEvidence && (planeEvidence || multiplierEvidence)) ||
+                    (planeEvidence && multiplierEvidence)
+                independentSignals >= (if (useFastShortThresholds) 3 else 2) &&
+                    pairedEvidence
+            }
+
+            val liveCheckCount =
+                (if (trendCheck) 1 else 0) +
+                (if (baselineRiseCheck) 1 else 0) +
+                (if (candidateScoreCheck) 1 else 0) +
+                (if (smoothedScoreCheck) 1 else 0) +
+                (if (corroborationCheck) 1 else 0)
+            val evidenceBuilding = warningPathReady && liveCheckCount >= 4
+            debugEvidence = evidenceBuilding
+
             if(isLongRound && !indicatorWasLongRound){
                 // Do not carry pre-boundary short/medium evidence into the
-                // independent long-round three-frame confirmation streak.
+                // independent long-round confirmation streak.
                 indicatorPreHold=0
             }
             indicatorWasLongRound=isLongRound
+            val requiredConfirmations=PreFlyTiming.requiredConfirmations(
+                frameDeltaMs,independentSignals,longRound=isLongRound
+            )
             indicatorPreHold=if(isLongRound)
-                PreFlyTiming.updatedLongRoundHold(indicatorPreHold,preEvidence)
+                PreFlyTiming.updatedLongRoundHold(indicatorPreHold,evidenceBuilding)
             else
-                PreFlyTiming.updatedHold(indicatorPreHold,preEvidence)
+                PreFlyTiming.updatedHold(indicatorPreHold,evidenceBuilding)
 
-            // Update a rolling normal-behaviour baseline during quiet observations.
-            // Freeze it whenever the score rises or multiple channels hint at change.
-            if(!roundResumed && baselineReady && !preEvidence && PreFlyTiming.shouldLearnBaseline(
+            val sustainedCheck = indicatorPreHold >= requiredConfirmations
+            val preEvidence = warningPathReady && PreFlyAwayWarningGate.isTriggered(
+                visualTrend = trendCheck,
+                baselineRise = baselineRiseCheck,
+                candidateScore = candidateScoreCheck,
+                smoothedPreWarningScore = smoothedScoreCheck,
+                corroboratingEvidence = corroborationCheck,
+                sustainedEvidence = sustainedCheck
+            )
+
+            // Freeze baseline learning while four live checks are present, so
+            // the opening reference cannot drift upward during a warning streak.
+            if(!roundResumed && baselineReady && !evidenceBuilding && PreFlyTiming.shouldLearnBaseline(
                 candidate=candidate,
                 baselineScore=indicatorBaselineScore,
                 signals=signals
@@ -534,18 +749,21 @@ class ScreenMonitorService : Service() {
                 indicatorBaselineScore=PreFlyTiming.medianBaseline(indicatorBaseline.toList())
             }
 
-            // Strong three-channel evidence can confirm in two frames even at normal
-            // capture cadence; otherwise use three frames, or two on slow capture.
-            val requiredConfirmations=PreFlyTiming.requiredConfirmations(
-                frameDeltaMs,independentSignals,longRound=isLongRound
-            )
-            if(indicatorPreHold>=requiredConfirmations &&
-                indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
+            if(preEvidence && indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
                 val phaseBeforeAlert=indicatorPhaseMachine.phase
-                indicatorPhaseMachine.markPreFlyAway(phaseNowMs)
+                indicatorPhaseMachine.markPreFlyAway(
+                    nowMs=phaseNowMs,
+                    displayNowMs=SystemClock.elapsedRealtime()
+                )
                 if(phaseBeforeAlert==IndicatorPhase.GREEN &&
                     indicatorPhaseMachine.phase==IndicatorPhase.RED){
                     indicatorPreDetected=true
+                    indicatorRedCapturedAtElapsedMs=phaseNowMs
+                    indicatorRedProcessedAtElapsedMs=SystemClock.elapsedRealtime()
+                    indicatorRedQueueDelayMs=lastFrameQueueDelayMs
+                    indicatorRedProcessingMs=(
+                        indicatorRedProcessedAtElapsedMs-lastFrameProcessingStartedAtElapsedMs
+                    ).coerceAtLeast(0L)
                     latchedRedSignalReport=lastIndicatorSignalReport
                     // Vibrate only for the single permitted GREEN -> RED transition.
                     vibrateForPreFlyAway()
@@ -651,6 +869,15 @@ class ScreenMonitorService : Service() {
                     .putExtra("preEvidence",debugEvidence)
                     .putExtra("preHold",indicatorPreHold)
                     .putExtra("reacquisitionSkip",skipForReacquisition)
+                    .putExtra("captureFrames",capturedFrameCount)
+                    .putExtra("processedFrames",processedFrameCount)
+                    .putExtra("queueReplacements",frameQueue.replacedCount)
+                    .putExtra("captureFrameErrors",captureFrameErrors)
+                    .putExtra("processingFrameErrors",processingFrameErrors)
+                    .putExtra("frameProcessingMs",lastFrameProcessingDurationMs)
+                    .putExtra("frameQueueDelayMs",lastFrameQueueDelayMs)
+                    .putExtra("lastCaptureError",lastCaptureFrameError)
+                    .putExtra("lastProcessingError",lastProcessingFrameError)
             )
         }
 
@@ -659,8 +886,14 @@ class ScreenMonitorService : Service() {
                 "Indicator is black. Waiting for verified live-round evidence.")
             IndicatorPhase.GREEN -> publish("ROUND VISUAL MONITORING — GREEN",false,
                 "Aviator live round confirmed. Tracking visual behaviour for the pre-fly-away change.")
-            IndicatorPhase.RED -> publish("PRE-FLY-AWAY DETECTED",true,
-                "Pre-fly-away visual/behavioural transition detected. Red indicator ON. ${latchedRedSignalReport.ifBlank { lastIndicatorSignalReport }}")
+            IndicatorPhase.RED -> publish(
+                "PRE-FLY-AWAY DETECTED",true,
+                "Pre-fly-away visual/behavioural transition detected. Red indicator ON. ${latchedRedSignalReport.ifBlank { lastIndicatorSignalReport }}",
+                eventElapsedMs=indicatorRedCapturedAtElapsedMs,
+                eventProcessedAtElapsedMs=indicatorRedProcessedAtElapsedMs,
+                eventQueueDelayMs=indicatorRedQueueDelayMs,
+                eventProcessingMs=indicatorRedProcessingMs
+            )
         }
 
         lastFrame?.recycle()
@@ -781,7 +1014,13 @@ class ScreenMonitorService : Service() {
         return total.toDouble()/max(1,n*255)
     }
 
-    private fun publish(status:String,pre:Boolean,statement:String){
+    private fun publish(
+        status:String,pre:Boolean,statement:String,
+        eventElapsedMs:Long?=null,
+        eventProcessedAtElapsedMs:Long?=null,
+        eventQueueDelayMs:Long=0L,
+        eventProcessingMs:Long=0L
+    ){
         if(status==lastPublishedStatus && pre==lastPublishedPre && statement==lastPublishedStatement) return
         lastPublishedStatus=status
         lastPublishedPre=pre
@@ -799,6 +1038,14 @@ class ScreenMonitorService : Service() {
                 while(overlayEvents.size>6) overlayEvents.removeFirst()
             }
         }
+
+        // Preserve capture and decision timestamps, but publish only after the main
+        // thread has applied the updated overlay text and colour. This measures the
+        // UI-state update instead of treating frame capture or worker processing as
+        // the time the warning reached the app's UI.
+        val processedAt=eventProcessedAtElapsedMs ?: SystemClock.elapsedRealtime()
+        val eventAt=eventElapsedMs ?: processedAt
+        val recordedRounds=store.all().size
         main.post{
             overlay?.text=buildOverlayText(status,pre)
             overlay?.textSize=overlayTextSize
@@ -808,8 +1055,20 @@ class ScreenMonitorService : Service() {
                 IndicatorPhase.GREEN -> 0xFF2E7D32.toInt()
                 IndicatorPhase.BLACK -> 0xE6202124.toInt()
             })
+            val uiUpdatedAt=SystemClock.elapsedRealtime()
+            sendBroadcast(
+                Intent(ACTION_STATUS)
+                    .putExtra(EXTRA_STATUS,status)
+                    .putExtra(EXTRA_STATEMENT,statement)
+                    .putExtra(EXTRA_RED,pre)
+                    .putExtra(EXTRA_ROUNDS,recordedRounds)
+                    .putExtra(EXTRA_EVENT_ELAPSED_MS,eventAt)
+                    .putExtra(EXTRA_EVENT_PROCESSED_ELAPSED_MS,processedAt)
+                    .putExtra(EXTRA_EVENT_QUEUE_DELAY_MS,eventQueueDelayMs)
+                    .putExtra(EXTRA_EVENT_PROCESSING_MS,eventProcessingMs)
+                    .putExtra(EXTRA_EVENT_UI_UPDATED_ELAPSED_MS,uiUpdatedAt)
+            )
         }
-        sendBroadcast(Intent(ACTION_STATUS).putExtra(EXTRA_STATUS,status).putExtra(EXTRA_STATEMENT,statement).putExtra(EXTRA_RED,pre).putExtra(EXTRA_ROUNDS,store.all().size))
     }
 
     private fun vibrateForPreFlyAway(){
@@ -1000,11 +1259,24 @@ class ScreenMonitorService : Service() {
     override fun onDestroy(){
         try{unregisterReceiver(debugCommandReceiver)}catch(_:Throwable){}
         try{finishRound()}catch(_:Throwable){}
+        try{reader?.setOnImageAvailableListener(null,null)}catch(_:Throwable){}
+        try{frameQueue.close()}catch(_:Throwable){}
         reader?.close();reader=null;projection?.stop();projection=null
         recorder?.release();recorder=null
-        lastFrame?.recycle();lastFrame=null
-        redReader.close()
-        textVerifier.close()
+        if(::frameAnalysisHandler.isInitialized){
+            // Run detector/bitmap cleanup after any in-flight frame finishes, on the
+            // same worker that owns those mutable objects.
+            frameAnalysisHandler.post {
+                lastFrame?.recycle();lastFrame=null
+                redReader.close()
+                textVerifier.close()
+            }
+            frameAnalysisThread.quitSafely()
+        }else{
+            lastFrame?.recycle();lastFrame=null
+            redReader.close()
+            textVerifier.close()
+        }
         overlayContainer?.let{wm?.removeView(it)};overlayContainer=null;overlay=null;preview=null
         previewBitmap?.recycle();previewBitmap=null
         thread.quitSafely()

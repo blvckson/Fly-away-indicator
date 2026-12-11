@@ -53,6 +53,17 @@ class LiveScreenDetector {
         aircraftBehaviourTracker.reset()
     }
 
+    /**
+     * Clear only aircraft-motion history after a positively recognized fast
+     * round restart. Keep the already-confirmed game identity/live gate, so a
+     * one-frame boundary does not force the next flight to repeat screen setup.
+     */
+    fun resetRoundMotionBaseline() {
+        lastPlaneX = Float.NaN
+        lastPlaneY = Float.NaN
+        aircraftBehaviourTracker.reset()
+    }
+
     /** Clear all tracking only after the verified Aviator screen session ends. */
     fun resetTracking() {
         resetRoundTracking()

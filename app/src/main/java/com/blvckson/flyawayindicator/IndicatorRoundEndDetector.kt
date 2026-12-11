@@ -5,26 +5,26 @@ import kotlin.math.sqrt
 /**
  * Confirms the end of a round when the explicit "FLEW AWAY" OCR event was missed.
  *
- * Normal fallback: the aircraft is absent for 2.4 seconds and fresh OCR confirms
+ * Normal fallback: the aircraft is absent for 700 ms and fresh OCR confirms
  * the bet-ready result layout twice. Fast-transition fallback: a returning aircraft
  * matches the next-round opening geometry for two consecutive observations.
- * A separate, stricter live-OCR path covers very short flights whose aircraft may
- * not travel far enough to meet the normal distance threshold. It requires a longer
- * absence, a verified live multiplier/CASH OUT layout on two distinct OCR results,
- * and coherent opening-position geometry. Geometry alone is never sufficient.
+ * A separate live-OCR path covers very short flights whose aircraft may not travel
+ * far enough to meet the normal distance threshold. It requires a measured prior
+ * flight, a short absence, two distinct fresh live OCR results, and coherent
+ * opening-position geometry. Geometry alone is never sufficient.
  * The first candidate frame is retained while confirmation is pending.
  */
 internal class IndicatorRoundEndDetector(
     private val requiredPlaneAbsenceMs: Long = 700L,
     private val maximumTextAgeMs: Long = 1_200L,
     private val requiredBetReadyTextSamples: Int = 2,
-    private val minimumRestartAbsenceMs: Long = 500L,
+    private val minimumRestartAbsenceMs: Long = 250L,
     private val minimumFlightProgress: Double = 0.08,
     private val maximumReturnToOpeningDistance: Double = 0.10,
     private val minimumRestartDisplacement: Double = 0.08,
     private val minimumShortFlightProgress: Double = 0.015,
     private val minimumShortRestartDisplacement: Double = 0.02,
-    private val minimumShortRestartAbsenceMs: Long = 750L
+    private val minimumShortRestartAbsenceMs: Long = 350L
 ) {
     private var planeSeenInRound = false
     private var planeMissingSinceMs = 0L

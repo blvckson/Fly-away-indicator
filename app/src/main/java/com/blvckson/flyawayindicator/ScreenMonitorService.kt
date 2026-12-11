@@ -613,8 +613,8 @@ class ScreenMonitorService : Service() {
             debugMultiplier=multiplierBehaviour.changeScore
             debugCandidate=candidate
 
-            // Two opening observations allow very short rounds to be evaluated
-            // earlier. A two-sample baseline uses a stricter, three-signal path.
+            // Collect four opening observations for a stable normal baseline.
+            // The separately gated ultra-short path can begin after two samples.
             if(PreFlyTiming.shouldCollectOpeningBaseline(indicatorBaseline.size)){
                 indicatorBaseline.addLast(candidate)
                 indicatorBaselineScore=PreFlyTiming.medianBaseline(indicatorBaseline.toList())

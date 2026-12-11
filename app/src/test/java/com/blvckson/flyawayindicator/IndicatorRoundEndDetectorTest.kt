@@ -78,7 +78,7 @@ class IndicatorRoundEndDetectorTest {
         val firstPostRoundSample = readyEvidence(10_100L)
         detector.observeFrame(1_100L, 10_100L, false, firstPostRoundSample)
 
-        // The 2.4-second absence window has elapsed, but repeating the same cached
+        // The 700ms absence window has elapsed, but repeating the same cached
         // OCR timestamp still counts as only one post-round observation.
         detector.observeFrame(3_500L, 12_500L, false, firstPostRoundSample)
         assertFalse(detector.isConfirmed(3_500L, 12_500L, firstPostRoundSample))
@@ -295,6 +295,44 @@ class IndicatorRoundEndDetectorTest {
         )
         assertFalse(firstLiveOcr)
         assertTrue(secondLiveOcr)
+    }
+
+    @Test
+    fun ultraShortRoundRestartCanConfirmBeforeTheNewAircraftLeavesItsOpeningRegion() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+
+        // The old flight travels enough to prove a real short round, then vanishes.
+        detector.observeFrame(
+            1_050L, 10_050L, true, liveEvidence(10_050L),
+            planeX = 170f, planeY = 1_500f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(
+            1_100L, 10_100L, false, AviatorTextEvidence(observedAtMillis = 10_100L)
+        )
+
+        // The next flight reappears quickly. Two distinct live OCR samples and
+        // coherent opening geometry must release the old round within 350ms.
+        val first = detector.observeFrame(
+            1_350L, 10_350L, true, liveEvidence(10_350L),
+            planeX = 105f, planeY = 1_495f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        val second = detector.observeFrame(
+            1_450L, 10_450L, true, liveEvidence(10_450L),
+            planeX = 110f, planeY = 1_492f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(first)
+        assertTrue(second)
     }
 
     @Test

@@ -176,7 +176,7 @@ internal object PreFlyTiming {
         // samples, and repeated evidence. Short/medium rules above remain unchanged.
         val longTrendEvidence = signals.trend >= 0.58
         val longCentralEvidence = signals.central >= 0.10
-        val longPlaneEvidence = signals.plane >= 0.08
+        val longPlaneEvidence = signals.plane >= 0.20
         val longMovementEvidence = signals.movement >= 0.06
         val longMultiplierEvidence = signals.multiplier >= 0.10
         val longEvidenceCount =
@@ -211,7 +211,7 @@ internal object PreFlyTiming {
         // A tracked aircraft observation can corroborate the visual change even
         // when the current capture interval shows little movement. Cumulative
         // flightProgress above still proves the aircraft has travelled this round.
-        val aircraftAnomaly = signals.plane >= 0.08
+        val aircraftAnomaly = signals.plane >= 0.20
         val multiplierAppearance = signals.multiplier >= 0.10
         return visualChange && (aircraftAnomaly || multiplierAppearance)
     }
@@ -228,7 +228,7 @@ internal object PreFlyTiming {
         val earlyHints =
             (if (signals.trend >= 0.58) 1 else 0) +
                 (if (signals.central >= 0.10) 1 else 0) +
-                (if (signals.plane >= 0.08) 1 else 0) +
+                (if (signals.plane >= 0.20) 1 else 0) +
                 (if (signals.movement >= 0.08) 1 else 0) +
                 (if (signals.multiplier >= 0.10) 1 else 0)
         return candidate - baselineScore < 0.035 && earlyHints < 2

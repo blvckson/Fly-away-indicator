@@ -307,7 +307,7 @@ class PreFlyTimingTest {
     @Test
     fun longRoundCanWarnWithModestVisualAndAircraftEvidenceWithoutHighBlendedScore() {
         val signals = PreFlySignals(
-            trend = 0.60, central = 0.0, plane = 0.08, movement = 0.0, multiplier = 0.0
+            trend = 0.60, central = 0.0, plane = 0.20, movement = 0.0, multiplier = 0.0
         )
         val candidate = PreFlyTiming.candidate(signals)
         assertTrue(candidate < 0.34)
@@ -472,6 +472,28 @@ class PreFlyTimingTest {
             roundFrameCount = 8,
             flightProgress = 0.20,
             roundElapsedMs = 1_200L
+        ))
+    }
+
+
+    @Test
+    fun longRoundRejectsNormalAircraftTrackingNoiseAsIndependentCorroboration() {
+        val ordinaryFlight = PreFlySignals(
+            trend = 0.90,
+            central = 0.20,
+            plane = 0.12,
+            movement = 0.95,
+            multiplier = 0.01
+        )
+        assertFalse(PreFlyTiming.isEvidence(
+            ordinaryFlight,
+            PreFlyTiming.candidate(ordinaryFlight),
+            smoothedScore = 0.60,
+            baselineScore = 0.10,
+            baselineSampleCount = 4,
+            roundFrameCount = 240,
+            flightProgress = 0.40,
+            roundElapsedMs = 30_000L
         ))
     }
 

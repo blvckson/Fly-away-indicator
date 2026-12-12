@@ -709,7 +709,7 @@ class ScreenMonitorService : Service() {
             val corroborationCheck = if (isLongRound) {
                 val longTrend = signals.trend >= 0.58
                 val longCentral = signals.central >= 0.10
-                val longPlane = signals.plane >= 0.08
+                val longPlane = signals.plane >= 0.20
                 val longMovement = signals.movement >= 0.06
                 val longMultiplier = signals.multiplier >= 0.10
                 val longCount =

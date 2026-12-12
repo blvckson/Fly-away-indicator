@@ -199,15 +199,16 @@ private class AviatorReplayView(context: android.content.Context) : View(context
 
         val progress = if (stage == Stage.CALIBRATION) 0f else
             (elapsed.toFloat() / roundDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        val rampWindowMs = if (roundDurationMs <= 2_500L) 450f else 900f
         val ramp = if (stage == Stage.FLIGHT && elapsed >= signalAtMs) {
-            ((elapsed - signalAtMs).toFloat() / 900f).coerceIn(0f, 1f)
+            ((elapsed - signalAtMs).toFloat() / rampWindowMs).coerceIn(0f, 1f)
         } else 0f
         // A controlled, clearly measurable pre-warning event starts at signalAtMs.
         // The faster rise and repeated panel pulse provide sustained trend/central
         // evidence, rather than requiring a late, barely-visible change to accumulate.
         // This only strengthens the debug replay input; production scoring is untouched.
-        val pulse = if (ramp >= 0.70f) {
-            (sin((elapsed / 410.0) * 2.0 * PI) * 55.0).toFloat()
+        val pulse = if (ramp >= 0.45f) {
+            (sin((elapsed / 230.0) * 2.0 * PI) * 80.0).toFloat()
         } else 0f
         val intensity = (210f * ramp * ramp + pulse).coerceIn(0f, 220f)
 
@@ -261,11 +262,9 @@ private class AviatorReplayView(context: android.content.Context) : View(context
         text.color = Color.WHITE
         canvas.drawText("AVIATOR", w * 0.50f, h * 0.155f, text)
 
-        val multiplierColor = Color.rgb(
-            255,
-            (255f - 170f * ramp).toInt().coerceIn(0, 255),
-            (255f - 220f * ramp).toInt().coerceIn(0, 255)
-        )
+        // Keep multiplier ink white in the synthetic replay so the red-component
+        // tracker follows the aircraft rather than classifying red digits as a plane.
+        val multiplierColor = Color.WHITE
         text.color = multiplierColor
         text.textSize = h * (0.075f + 0.020f * ramp)
         canvas.drawText("1.00x", w * 0.50f, h * (0.285f - 0.012f * ramp), text)

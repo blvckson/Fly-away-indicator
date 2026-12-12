@@ -22,19 +22,19 @@ class PreFlyTimingTest {
             roundElapsedMs = 650L,
             baselineSampleCount = 2,
             roundFrameCount = 7,
-            flightProgress = 0.039
+            flightProgress = 0.009
         ))
         assertFalse(PreFlyTiming.isUltraShortPathReady(
             roundElapsedMs = 200L,
             baselineSampleCount = 2,
             roundFrameCount = 7,
-            flightProgress = 0.039
+            flightProgress = 0.009
         ))
         assertFalse(PreFlyTiming.isUltraShortPathReady(
             roundElapsedMs = 650L,
             baselineSampleCount = 2,
             roundFrameCount = 7,
-            flightProgress = 0.019
+            flightProgress = 0.004
         ))
         assertFalse(PreFlyTiming.isUltraShortPathReady(
             roundElapsedMs = 2_501L,

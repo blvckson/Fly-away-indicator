@@ -695,13 +695,13 @@ class ScreenMonitorService : Service() {
             }
             val candidateScoreCheck = when {
                 isLongRound -> candidate >= max(0.18, indicatorBaselineScore)
-                useUltraShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.05)
+                useUltraShortThresholds -> candidate >= max(0.36, indicatorBaselineScore * 1.05)
                 useFastShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.25)
                 else -> candidate >= max(0.34, indicatorBaselineScore * 1.28)
             }
             val smoothedScoreCheck = when {
                 isLongRound -> indicatorPreScore >= max(0.20, indicatorBaselineScore)
-                useUltraShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.02)
+                useUltraShortThresholds -> indicatorPreScore >= max(0.36, indicatorBaselineScore + 0.02)
                 useFastShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.06)
                 else -> indicatorPreScore >= max(0.40, indicatorBaselineScore + 0.05)
             }
@@ -744,7 +744,7 @@ class ScreenMonitorService : Service() {
                 // corroborator, rather than counting the plane's ordinary travel.
                 val independentBehaviourEvidence = planeEvidence || multiplierEvidence
                 val pairedEvidence = visualEvidence && independentBehaviourEvidence
-                independentSignals >= (if (useUltraShortThresholds || useFastShortThresholds) 3 else 2) &&
+                independentSignals >= (if (useUltraShortThresholds) 2 else if (useFastShortThresholds) 3 else 2) &&
                     pairedEvidence
             }
 

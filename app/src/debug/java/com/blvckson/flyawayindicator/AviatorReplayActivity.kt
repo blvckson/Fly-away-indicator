@@ -303,12 +303,15 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             val planeY = h * (0.66f - 0.42f * progress - 0.05f * ramp).coerceAtLeast(0.20f)
             drawAircraft(canvas, planeX, planeY, w * 0.090f)
         } else if (ended) {
-            // The flight panel is deliberately bright at the end of the replay.
-            // Use large dark result text so real ML Kit OCR can identify FLEW AWAY
-            // instead of seeing low-contrast white text on a pale background.
+            // Give the real OCR pipeline a clean, separated result label. The old
+            // oversized no-space word overlapped the multiplier badge and was not
+            // consistently recognised on Android 8.1, preventing round-end release.
+            fill.color = Color.rgb(235, 241, 248)
+            val resultBanner = RectF(w * 0.22f, h * 0.375f, w * 0.78f, h * 0.505f)
+            canvas.drawRoundRect(resultBanner, 18f, 18f, fill)
             text.color = Color.rgb(8, 18, 32)
-            text.textSize = h * 0.080f
-            canvas.drawText("FLEWAWAY", w * 0.50f, h * 0.41f, text)
+            text.textSize = h * 0.055f
+            canvas.drawText("FLEW AWAY", w * 0.50f, h * 0.462f, text)
         }
 
         // The real monitor captures the screen on its ImageReader callback. Keep

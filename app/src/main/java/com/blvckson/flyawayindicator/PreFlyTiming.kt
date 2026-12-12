@@ -131,9 +131,11 @@ internal object PreFlyTiming {
         val count = evidenceCount(signals)
         // Require one visual-change channel and one distinct behaviour/
         // appearance channel; two score inputs from the same group are not enough.
+        // Normal movement is inherent to every flight and cannot independently
+        // corroborate an apparent pre-fly visual change.
         val pairedEvidence =
             (trendEvidence || centralEvidence) &&
-                (movementEvidence || planeEvidence || multiplierEvidence)
+                (planeEvidence || multiplierEvidence)
 
         val baselineRise = candidate - baselineScore
 
@@ -185,10 +187,8 @@ internal object PreFlyTiming {
                 (if (longMultiplierEvidence) 1 else 0)
         val longPairedEvidence =
             (longTrendEvidence && (longCentralEvidence || longPlaneEvidence ||
-                longMovementEvidence || longMultiplierEvidence)) ||
-                (longCentralEvidence && (longPlaneEvidence || longMovementEvidence ||
-                    longMultiplierEvidence)) ||
-                (longMovementEvidence && (longPlaneEvidence || longMultiplierEvidence)) ||
+                longMultiplierEvidence)) ||
+                (longCentralEvidence && (longPlaneEvidence || longMultiplierEvidence)) ||
                 (longPlaneEvidence && longMultiplierEvidence)
 
         val longRoundEvidence = roundElapsedMs >= LONG_ROUND_THRESHOLD_MS &&
@@ -211,9 +211,9 @@ internal object PreFlyTiming {
         // A tracked aircraft observation can corroborate the visual change even
         // when the current capture interval shows little movement. Cumulative
         // flightProgress above still proves the aircraft has travelled this round.
-        val aircraftEvidence = signals.plane >= 0.08 || signals.movement >= 0.06
+        val aircraftAnomaly = signals.plane >= 0.08
         val multiplierAppearance = signals.multiplier >= 0.10
-        return visualChange && (aircraftEvidence || multiplierAppearance)
+        return visualChange && (aircraftAnomaly || multiplierAppearance)
     }
 
     /**

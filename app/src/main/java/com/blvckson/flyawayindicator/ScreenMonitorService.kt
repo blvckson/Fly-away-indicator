@@ -594,8 +594,10 @@ class ScreenMonitorService : Service() {
             // trend and a robust four-sample opening baseline so short rounds do not
             // spend too long calibrating before the late visual change is evaluated.
             val indicatorTrend=if(indicatorChanges.size>=4) changeTrend(indicatorChanges) else 0.5
-            val aircraftSignal=(state.planeScore*0.65+
-                state.aircraftBehaviourScore*0.35).coerceIn(0.0,1.0)
+            // Plane presence and smooth tracking are not pre-fly evidence.
+            // Score only a loss of aircraft shape/trajectory continuity; normal
+            // flight movement is tracked separately and cannot corroborate RED.
+            val aircraftSignal=(1.0-state.aircraftBehaviourScore).coerceIn(0.0,1.0)
             val movementSignal=(lastMove*0.55+
                 state.movementScore*0.45).coerceIn(0.0,1.0)
             val signals=PreFlySignals(
@@ -716,15 +718,17 @@ class ScreenMonitorService : Service() {
                     (if (longPlane) 1 else 0) +
                     (if (longMovement) 1 else 0) +
                     (if (longMultiplier) 1 else 0)
+                // Ordinary aircraft travel is expected throughout a live round.
+                // Only a tracked-aircraft discontinuity or independent multiplier
+                // appearance change may corroborate a visual-change channel.
                 val longPaired =
-                    (longTrend && (longCentral || longPlane || longMovement || longMultiplier)) ||
-                    (longCentral && (longPlane || longMovement || longMultiplier)) ||
-                    (longMovement && (longPlane || longMultiplier)) ||
+                    (longTrend && (longCentral || longPlane || longMultiplier)) ||
+                    (longCentral && (longPlane || longMultiplier)) ||
                     (longPlane && longMultiplier)
                 val longVisual = longTrend || longCentral
-                val longAircraft = longPlane || longMovement
+                val longAircraftAnomaly = longPlane
                 longCount >= 2 && longPaired && longVisual &&
-                    (longAircraft || longMultiplier)
+                    (longAircraftAnomaly || longMultiplier)
             } else {
                 val trendEvidence = signals.trend >= 0.62
                 val centralEvidence = signals.central >= 0.13
@@ -735,8 +739,10 @@ class ScreenMonitorService : Service() {
                 // channel plus aircraft motion/behaviour or multiplier appearance.
                 // Two closely related visual checks cannot corroborate each other.
                 val visualEvidence = trendEvidence || centralEvidence
-                val independentBehaviourEvidence =
-                    planeEvidence || movementEvidence || multiplierEvidence
+                // Raw movement is normal in every flight. Require an aircraft
+                // tracking anomaly or multiplier-appearance change as the distinct
+                // corroborator, rather than counting the plane's ordinary travel.
+                val independentBehaviourEvidence = planeEvidence || multiplierEvidence
                 val pairedEvidence = visualEvidence && independentBehaviourEvidence
                 independentSignals >= (if (useUltraShortThresholds || useFastShortThresholds) 3 else 2) &&
                     pairedEvidence

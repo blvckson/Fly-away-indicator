@@ -409,4 +409,47 @@ class PreFlyTimingTest {
     }
 
 
+
+    @Test
+    fun ordinaryAircraftMovementCannotCorroborateVisualChange() {
+        val normalFlight = PreFlySignals(
+            trend = 0.90,
+            central = 0.20,
+            plane = 0.01,
+            movement = 0.95,
+            multiplier = 0.01
+        )
+        assertFalse(PreFlyTiming.isEvidence(
+            normalFlight,
+            PreFlyTiming.candidate(normalFlight),
+            smoothedScore = 0.90,
+            baselineScore = 0.10,
+            baselineSampleCount = 4,
+            roundFrameCount = 20,
+            flightProgress = 0.35,
+            roundElapsedMs = 8_000L
+        ))
+    }
+
+    @Test
+    fun longRoundMovementAloneCannotCorroborateVisualChange() {
+        val normalFlight = PreFlySignals(
+            trend = 0.90,
+            central = 0.20,
+            plane = 0.01,
+            movement = 0.95,
+            multiplier = 0.01
+        )
+        assertFalse(PreFlyTiming.isEvidence(
+            normalFlight,
+            PreFlyTiming.candidate(normalFlight),
+            smoothedScore = 0.90,
+            baselineScore = 0.10,
+            baselineSampleCount = 4,
+            roundFrameCount = 180,
+            flightProgress = 0.35,
+            roundElapsedMs = 24_000L
+        ))
+    }
+
 }

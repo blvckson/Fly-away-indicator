@@ -732,7 +732,7 @@ class ScreenMonitorService : Service() {
             } else {
                 val trendEvidence = signals.trend >= 0.62
                 val centralEvidence = signals.central >= 0.13
-                val planeEvidence = signals.plane >= 0.10
+                val planeEvidence = signals.plane >= 0.08
                 val movementEvidence = signals.movement >= 0.11
                 val multiplierEvidence = signals.multiplier >= 0.12
                 // Corroboration must cross evidence groups: a visual-change

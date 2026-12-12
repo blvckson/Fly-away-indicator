@@ -295,8 +295,12 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             // Give the replay aircraft enough measured travel by each injected
             // pre-warning time to exercise the production flightProgress gate.
             // This is test-only motion; no production thresholds are relaxed.
-            val planeX = w * (0.51f + 0.38f * progress + 0.04f * ramp).coerceAtMost(0.86f)
-            val planeY = h * (0.66f - 0.70f * progress - 0.04f * ramp).coerceAtLeast(0.15f)
+            // Keep the synthetic aircraft inside the detector's flight region for
+            // the full round. The previous steep upward path pushed it against the
+            // top crop during very-short flights, so visualLive dropped before the
+            // warning hold could collect its confirming frame.
+            val planeX = w * (0.51f + 0.30f * progress + 0.02f * ramp).coerceAtMost(0.83f)
+            val planeY = h * (0.66f - 0.42f * progress - 0.05f * ramp).coerceAtLeast(0.20f)
             drawAircraft(canvas, planeX, planeY, w * 0.090f)
         } else if (ended) {
             // The flight panel is deliberately bright at the end of the replay.

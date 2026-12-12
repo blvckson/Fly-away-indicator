@@ -109,7 +109,7 @@ internal object PreFlyTiming {
     fun evidenceCount(signals: PreFlySignals): Int =
         (if (signals.trend >= 0.62) 1 else 0) +
             (if (signals.central >= 0.13) 1 else 0) +
-            (if (signals.plane >= 0.10) 1 else 0) +
+            (if (signals.plane >= 0.08) 1 else 0) +
             (if (signals.movement >= 0.11) 1 else 0) +
         (if (signals.multiplier >= 0.12) 1 else 0)
 
@@ -125,7 +125,7 @@ internal object PreFlyTiming {
     ): Boolean {
         val trendEvidence = signals.trend >= 0.62
         val centralEvidence = signals.central >= 0.13
-        val planeEvidence = signals.plane >= 0.10
+        val planeEvidence = signals.plane >= 0.08
         val movementEvidence = signals.movement >= 0.11
         val multiplierEvidence = signals.multiplier >= 0.12
         val count = evidenceCount(signals)
@@ -149,7 +149,7 @@ internal object PreFlyTiming {
             roundFrameCount >= 5 &&
             signals.trend >= 0.76 &&
             signals.central >= 0.13 &&
-            signals.plane >= 0.10 &&
+            signals.plane >= 0.08 &&
             signals.movement >= 0.11 &&
             count >= 3 &&
             (multiplierEvidence || count >= 4) &&

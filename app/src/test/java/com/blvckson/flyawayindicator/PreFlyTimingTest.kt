@@ -452,4 +452,27 @@ class PreFlyTimingTest {
         ))
     }
 
+
+    @Test
+    fun smallAircraftContinuityAnomalyCanCorroborateStrongShortRoundVisualChange() {
+        val signals = PreFlySignals(
+            trend = 0.80,
+            central = 0.30,
+            plane = 0.085,
+            movement = 0.30,
+            multiplier = 0.0
+        )
+        assertTrue(PreFlyTiming.evidenceCount(signals) >= 3)
+        assertTrue(PreFlyTiming.isEvidence(
+            signals,
+            PreFlyTiming.candidate(signals),
+            smoothedScore = 0.50,
+            baselineScore = 0.30,
+            baselineSampleCount = 3,
+            roundFrameCount = 8,
+            flightProgress = 0.20,
+            roundElapsedMs = 1_200L
+        ))
+    }
+
 }

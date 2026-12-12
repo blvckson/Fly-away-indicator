@@ -7,6 +7,69 @@ import org.junit.Test
 
 class PreFlyTimingTest {
     @Test
+    fun openingBaselineCollectsFourIndependentSamples() {
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(0))
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(1))
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(2))
+        assertTrue(PreFlyTiming.shouldCollectOpeningBaseline(3))
+        assertFalse(PreFlyTiming.shouldCollectOpeningBaseline(4))
+        assertFalse(PreFlyTiming.shouldCollectOpeningBaseline(12))
+    }
+
+    @Test
+    fun ultraShortRoundCanEnterEarlyPathWithMeasuredButSmallerAircraftTravel() {
+        assertTrue(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 650L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.009
+        ))
+        assertFalse(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 200L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.009
+        ))
+        assertFalse(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 650L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.004
+        ))
+        assertFalse(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 2_501L,
+            baselineSampleCount = 2,
+            roundFrameCount = 7,
+            flightProgress = 0.039
+        ))
+    }
+
+    @Test
+    fun normalShortAndMediumPathBecomesReachableAfterOpeningCalibration() {
+        assertTrue(PreFlyTiming.isNormalPathReady(
+            isLongRound = false,
+            baselineReady = true,
+            baselineSampleCount = 4,
+            roundFrameCount = 8,
+            flightProgress = 0.18
+        ))
+        assertFalse(PreFlyTiming.isNormalPathReady(
+            isLongRound = false,
+            baselineReady = true,
+            baselineSampleCount = 2,
+            roundFrameCount = 8,
+            flightProgress = 0.18
+        ))
+        assertFalse(PreFlyTiming.isNormalPathReady(
+            isLongRound = false,
+            baselineReady = true,
+            baselineSampleCount = 4,
+            roundFrameCount = 8,
+            flightProgress = 0.17
+        ))
+    }
+
+    @Test
     fun medianBaselineIgnoresOneLargeOpeningSpike() {
         assertEquals(0.115, PreFlyTiming.medianBaseline(listOf(0.10, 0.11, 0.12, 0.99)), 0.000001)
     }
@@ -101,6 +164,26 @@ class PreFlyTimingTest {
     }
 
     @Test
+    fun twoVisualChangeChannelsCannotCorroborateEachOther() {
+        val visualOnly = PreFlySignals(
+            trend = 0.90,
+            central = 0.80,
+            plane = 0.0,
+            movement = 0.0,
+            multiplier = 0.0
+        )
+        val candidate = PreFlyTiming.candidate(visualOnly)
+        assertFalse(
+            PreFlyTiming.isEvidence(
+                visualOnly, candidate, 0.80, 0.10,
+                baselineSampleCount = 4,
+                roundFrameCount = 12,
+                flightProgress = 0.50
+            )
+        )
+    }
+
+    @Test
     fun multiplierAppearanceIsAnIndependentPreFlySignal() {
         val quiet = PreFlyTiming.candidate(
             PreFlySignals(trend = 0.0, central = 0.0, plane = 0.0, movement = 0.0)
@@ -171,6 +254,17 @@ class PreFlyTimingTest {
     }
 
     @Test
+    fun longRoundBoundaryCarriesAtMostOnePriorConfirmation() {
+        assertEquals(0, PreFlyTiming.carryIntoLongRoundHold(0))
+        assertEquals(1, PreFlyTiming.carryIntoLongRoundHold(1))
+        assertEquals(1, PreFlyTiming.carryIntoLongRoundHold(2))
+        assertEquals(1, PreFlyTiming.carryIntoLongRoundHold(8))
+        assertEquals(3, PreFlyTiming.updatedLongRoundHold(8, true))
+        assertEquals(2, PreFlyTiming.updatedLongRoundHold(8, false))
+        assertEquals(0, PreFlyTiming.updatedLongRoundHold(1, false))
+    }
+
+    @Test
     fun confirmationAdaptsToCaptureCadenceAndSignalCorroboration() {
         assertEquals(3, PreFlyTiming.requiredConfirmations(50L, 2))
         assertEquals(2, PreFlyTiming.requiredConfirmations(100L, 2))
@@ -213,7 +307,7 @@ class PreFlyTimingTest {
     @Test
     fun longRoundCanWarnWithModestVisualAndAircraftEvidenceWithoutHighBlendedScore() {
         val signals = PreFlySignals(
-            trend = 0.60, central = 0.0, plane = 0.08, movement = 0.0, multiplier = 0.0
+            trend = 0.60, central = 0.0, plane = 0.20, movement = 0.0, multiplier = 0.0
         )
         val candidate = PreFlyTiming.candidate(signals)
         assertTrue(candidate < 0.34)
@@ -314,5 +408,93 @@ class PreFlyTimingTest {
         ))
     }
 
+
+
+    @Test
+    fun ordinaryAircraftMovementCannotCorroborateVisualChange() {
+        val normalFlight = PreFlySignals(
+            trend = 0.90,
+            central = 0.20,
+            plane = 0.01,
+            movement = 0.95,
+            multiplier = 0.01
+        )
+        assertFalse(PreFlyTiming.isEvidence(
+            normalFlight,
+            PreFlyTiming.candidate(normalFlight),
+            smoothedScore = 0.90,
+            baselineScore = 0.10,
+            baselineSampleCount = 4,
+            roundFrameCount = 20,
+            flightProgress = 0.35,
+            roundElapsedMs = 8_000L
+        ))
+    }
+
+    @Test
+    fun longRoundMovementAloneCannotCorroborateVisualChange() {
+        val normalFlight = PreFlySignals(
+            trend = 0.90,
+            central = 0.20,
+            plane = 0.01,
+            movement = 0.95,
+            multiplier = 0.01
+        )
+        assertFalse(PreFlyTiming.isEvidence(
+            normalFlight,
+            PreFlyTiming.candidate(normalFlight),
+            smoothedScore = 0.90,
+            baselineScore = 0.10,
+            baselineSampleCount = 4,
+            roundFrameCount = 180,
+            flightProgress = 0.35,
+            roundElapsedMs = 24_000L
+        ))
+    }
+
+
+    @Test
+    fun smallAircraftContinuityAnomalyCanCorroborateStrongShortRoundVisualChange() {
+        val signals = PreFlySignals(
+            trend = 0.80,
+            central = 0.30,
+            plane = 0.085,
+            movement = 0.30,
+            multiplier = 0.0
+        )
+        assertTrue(PreFlyTiming.evidenceCount(signals) >= 3)
+        assertTrue(PreFlyTiming.isEvidence(
+            signals,
+            PreFlyTiming.candidate(signals),
+            smoothedScore = 0.50,
+            baselineScore = 0.30,
+            baselineSampleCount = 3,
+            roundFrameCount = 8,
+            flightProgress = 0.20,
+            roundElapsedMs = 1_200L
+        ))
+    }
+
+
+    @Test
+    fun longRoundRejectsNormalAircraftTrackingNoiseAsIndependentCorroboration() {
+        val ordinaryFlight = PreFlySignals(
+            trend = 0.90,
+            central = 0.20,
+            plane = 0.12,
+            movement = 0.95,
+            multiplier = 0.01
+        )
+        assertFalse(PreFlyTiming.isEvidence(
+            ordinaryFlight,
+            PreFlyTiming.candidate(ordinaryFlight),
+            smoothedScore = 0.60,
+            baselineScore = 0.10,
+            baselineSampleCount = 4,
+            roundFrameCount = 240,
+            flightProgress = 0.40,
+            roundElapsedMs = 30_000L
+        ))
+    }
 
 }

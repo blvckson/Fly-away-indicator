@@ -5,21 +5,26 @@ import kotlin.math.sqrt
 /**
  * Confirms the end of a round when the explicit "FLEW AWAY" OCR event was missed.
  *
- * Normal fallback: the aircraft is absent for 2.4 seconds and fresh OCR confirms
+ * Normal fallback: the aircraft is absent for 700 ms and fresh OCR confirms
  * the bet-ready result layout twice. Fast-transition fallback: a returning aircraft
- * must match the next-round opening geometry for two consecutive observations and
- * remain absent from the previous flight for at least 500 ms. The first candidate
- * frame is retained while confirmation is pending; it must not clear the previous
- * round's absence timer or its motion reference before the boundary is decided.
+ * matches the next-round opening geometry for two consecutive observations.
+ * A separate live-OCR path covers very short flights whose aircraft may not travel
+ * far enough to meet the normal distance threshold. It requires a measured prior
+ * flight, a short absence, two distinct fresh live OCR results, and coherent
+ * opening-position geometry. Geometry alone is never sufficient.
+ * The first candidate frame is retained while confirmation is pending.
  */
 internal class IndicatorRoundEndDetector(
-    private val requiredPlaneAbsenceMs: Long = 2_400L,
+    private val requiredPlaneAbsenceMs: Long = 700L,
     private val maximumTextAgeMs: Long = 1_200L,
     private val requiredBetReadyTextSamples: Int = 2,
-    private val minimumRestartAbsenceMs: Long = 500L,
+    private val minimumRestartAbsenceMs: Long = 250L,
     private val minimumFlightProgress: Double = 0.08,
     private val maximumReturnToOpeningDistance: Double = 0.10,
-    private val minimumRestartDisplacement: Double = 0.08
+    private val minimumRestartDisplacement: Double = 0.08,
+    private val minimumShortFlightProgress: Double = 0.015,
+    private val minimumShortRestartDisplacement: Double = 0.02,
+    private val minimumShortRestartAbsenceMs: Long = 350L
 ) {
     private var planeSeenInRound = false
     private var planeMissingSinceMs = 0L
@@ -34,6 +39,10 @@ internal class IndicatorRoundEndDetector(
     private var screenHeight = 0
     private var maximumFlightProgress = 0.0
     private var restartCandidateFrames = 0
+    private var restartCandidateLiveTextSamples = 0
+    private var restartCandidateLastTextAtMs = 0L
+    private var restartCandidateBetReadyConfirmed = false
+    private var restartCandidateShortFlightPath = false
     private var restartCandidateLastX = Float.NaN
     private var restartCandidateLastY = Float.NaN
     private var restartCandidateLastAtMs = 0L
@@ -51,6 +60,9 @@ internal class IndicatorRoundEndDetector(
         require(minimumFlightProgress in 0.0..1.0)
         require(maximumReturnToOpeningDistance in 0.0..1.0)
         require(minimumRestartDisplacement in 0.0..1.0)
+        require(minimumShortFlightProgress in 0.0..minimumFlightProgress)
+        require(minimumShortRestartDisplacement in 0.0..minimumRestartDisplacement)
+        require(minimumShortRestartAbsenceMs >= minimumRestartAbsenceMs)
     }
 
     @Synchronized
@@ -94,8 +106,8 @@ internal class IndicatorRoundEndDetector(
 
     /**
      * Returns true once when a plane reappears at the opening position after a
-     * meaningful flight and a short, OCR-confirmed bet-ready interval.
-     * Brief detector dropouts and stale/cached OCR cannot satisfy the gate.
+     * meaningful flight, sustained absence, and either two fresh BET-ready OCR
+     * samples or two fresh live-flight OCR samples. Geometry alone is insufficient.
      */
     @Synchronized
     fun observeFrame(
@@ -136,13 +148,34 @@ internal class IndicatorRoundEndDetector(
                         nowElapsedMs, planeX, planeY, frameWidth, frameHeight
                     )
                 ) {
+                    if (evidence.observedAtMillis > restartCandidateLastTextAtMs &&
+                        isLiveRestartEvidence(nowWallMs, evidence)
+                    ) {
+                        restartCandidateLiveTextSamples++
+                        restartCandidateLastTextAtMs = evidence.observedAtMillis
+                    }
                     restartCandidateFrames++
                     restartCandidateLastX = planeX
                     restartCandidateLastY = planeY
                     restartCandidateLastAtMs = nowElapsedMs
+                    val hasFreshOcrConfirmation = if (restartCandidateShortFlightPath) {
+                        // The relaxed distance threshold is available only to a
+                        // verified live-flight candidate, so it must be corroborated
+                        // by two distinct fresh live OCR results (not cached BET text).
+                        restartCandidateLiveTextSamples >= requiredBetReadyTextSamples
+                    } else {
+                        restartCandidateBetReadyConfirmed ||
+                            restartCandidateLiveTextSamples >= requiredBetReadyTextSamples
+                    }
+                    val requiredAbsenceMs = if (restartCandidateShortFlightPath) {
+                        minimumShortRestartAbsenceMs
+                    } else {
+                        minimumRestartAbsenceMs
+                    }
                     return restartCandidateFrames >= requiredRestartCandidateFrames &&
                         nowElapsedMs >= planeMissingSinceMs &&
-                        nowElapsedMs - planeMissingSinceMs >= minimumRestartAbsenceMs
+                        nowElapsedMs - planeMissingSinceMs >= requiredAbsenceMs &&
+                        hasFreshOcrConfirmation
                 }
 
                 // The candidate failed continuity. Treat this as ordinary visual
@@ -155,14 +188,40 @@ internal class IndicatorRoundEndDetector(
                 return false
             }
 
-            if (isRestartStartFrame(
-                    nowElapsedMs, planeX, planeY, frameWidth, frameHeight
+            val betReadyConfirmed =
+                betReadyTextSamples >= requiredBetReadyTextSamples
+            val liveTextConfirmed = isLiveRestartEvidence(nowWallMs, evidence)
+            val normalRestartGeometry = isRestartStartFrame(
+                nowElapsedMs, planeX, planeY, frameWidth, frameHeight
+            )
+            // Very short flights may not reach the normal 8%-of-screen travel gate.
+            // This geometry is allowed to wait for the verified live OCR to arrive,
+            // but it cannot start a candidate from BET-ready text alone.
+            val shortFlightRestartGeometry = !normalRestartGeometry &&
+                isRestartStartFrame(
+                    nowElapsedMs, planeX, planeY, frameWidth, frameHeight,
+                    allowShortFlight = true
                 )
-            ) {
-                restartCandidateFrames = 1
-                restartCandidateLastX = planeX
-                restartCandidateLastY = planeY
-                restartCandidateLastAtMs = nowElapsedMs
+            if (normalRestartGeometry || shortFlightRestartGeometry) {
+                val canStartCandidate = if (shortFlightRestartGeometry) {
+                    liveTextConfirmed
+                } else {
+                    betReadyConfirmed || liveTextConfirmed
+                }
+                if (canStartCandidate) {
+                    restartCandidateFrames = 1
+                    restartCandidateLiveTextSamples = if (liveTextConfirmed) 1 else 0
+                    restartCandidateLastTextAtMs =
+                        if (liveTextConfirmed) evidence.observedAtMillis else 0L
+                    restartCandidateBetReadyConfirmed = betReadyConfirmed
+                    restartCandidateShortFlightPath = shortFlightRestartGeometry
+                    restartCandidateLastX = planeX
+                    restartCandidateLastY = planeY
+                    restartCandidateLastAtMs = nowElapsedMs
+                }
+                // Keep the absence clock and previous-flight geometry while the
+                // returning aircraft is near its opening position. This is
+                // important when the first fresh OCR result arrives a frame later.
                 return false
             }
 
@@ -202,7 +261,8 @@ internal class IndicatorRoundEndDetector(
         planeX: Float,
         planeY: Float,
         frameWidth: Int,
-        frameHeight: Int
+        frameHeight: Int,
+        allowShortFlight: Boolean = false
     ): Boolean {
         if (!planeSeenInRound || planeMissingSinceMs <= 0L ||
             nowElapsedMs < planeMissingSinceMs ||
@@ -221,10 +281,32 @@ internal class IndicatorRoundEndDetector(
         val returnedDistance = normalizedDistance(roundStartX, roundStartY, planeX, planeY, diagonal)
         val restartDisplacement = normalizedDistance(lastPlaneX, lastPlaneY, planeX, planeY, diagonal)
 
-        return maxOf(maximumFlightProgress, progress) >= minimumFlightProgress &&
-            returnedDistance <= maximumReturnToOpeningDistance &&
-            restartDisplacement >= minimumRestartDisplacement
+        val observedProgress = maxOf(maximumFlightProgress, progress)
+        val normalFlightGeometry =
+            observedProgress >= minimumFlightProgress &&
+                restartDisplacement >= minimumRestartDisplacement
+        val shortFlightGeometry = allowShortFlight &&
+            observedProgress >= minimumShortFlightProgress &&
+            restartDisplacement >= minimumShortRestartDisplacement
+        return returnedDistance <= maximumReturnToOpeningDistance &&
+            (normalFlightGeometry || shortFlightGeometry)
     }
+
+    /**
+     * A fresh multiplier plus the live CASH OUT control confirms that the
+     * returning aircraft belongs to a newly started flight, not just a visual
+     * detector reacquisition. Cached OCR samples never count twice.
+     */
+    private fun isLiveRestartEvidence(
+        nowWallMs: Long,
+        evidence: AviatorTextEvidence
+    ): Boolean =
+        evidence.verified &&
+            evidence.multiplierPresent &&
+            evidence.gameControlsPresent &&
+            evidence.cashOutPresent &&
+            !evidence.endConfirmed &&
+            isTextFresh(nowWallMs, evidence)
 
     /** The returning aircraft must remain near the opening region across frames. */
     private fun isRestartCandidateContinuation(
@@ -257,6 +339,10 @@ internal class IndicatorRoundEndDetector(
 
     private fun clearRestartCandidate() {
         restartCandidateFrames = 0
+        restartCandidateLiveTextSamples = 0
+        restartCandidateLastTextAtMs = 0L
+        restartCandidateBetReadyConfirmed = false
+        restartCandidateShortFlightPath = false
         restartCandidateLastX = Float.NaN
         restartCandidateLastY = Float.NaN
         restartCandidateLastAtMs = 0L
@@ -295,8 +381,11 @@ internal class IndicatorRoundEndDetector(
     }
 
     private fun isBetReadyEvidence(evidence: AviatorTextEvidence): Boolean =
-        evidence.verified &&
-            evidence.multiplierPresent &&
+        // Count the first structurally complete OCR sample even while the wider
+        // Aviator identity verifier is still on its 1/2 confirmation frame.
+        // Fresh timestamps are counted separately above; CASH OUT still blocks
+        // the result-layout fallback while a live flight is visible.
+        evidence.multiplierPresent &&
             evidence.gameControlsPresent &&
             evidence.betButtonPresent &&
             !evidence.cashOutPresent &&

@@ -14,7 +14,10 @@ import android.widget.PopupMenu
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    companion object { private const val CAPTURE=501 }
+    companion object {
+        private const val CAPTURE=501
+        private const val MENU_REAL_VIDEO_REPLAY=99001
+    }
 
     private lateinit var status:TextView
     private lateinit var statement:TextView
@@ -45,6 +48,11 @@ class MainActivity : Activity() {
     private fun showMore(anchor:View){
         val popup=PopupMenu(this,anchor)
         popup.menuInflater.inflate(R.menu.main_menu,popup.menu)
+        val isDebugBuild =
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (isDebugBuild) {
+            popup.menu.add(0, MENU_REAL_VIDEO_REPLAY, 100, "Replay real Aviator video")
+        }
         popup.setOnMenuItemClickListener{item:MenuItem->
             when(item.itemId){
                 R.id.menu_start -> { requestMonitoring(); true }
@@ -52,6 +60,14 @@ class MainActivity : Activity() {
                 R.id.menu_analysis -> { refreshRounds(); status.text="Recorded rounds / analysis refreshed."; true }
                 R.id.menu_statement -> { showStatement(); true }
                 R.id.menu_refresh -> { refreshRounds(); true }
+                MENU_REAL_VIDEO_REPLAY -> {
+                    startActivity(
+                        Intent().setClassName(
+                            packageName, "$packageName.AviatorVideoReplayActivity"
+                        )
+                    )
+                    true
+                }
                 else -> false
             }
         }

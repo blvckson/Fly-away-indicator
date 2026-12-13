@@ -19,6 +19,7 @@ import java.util.ArrayDeque
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -59,6 +60,7 @@ class ScreenMonitorService : Service() {
     private val indicatorPhaseMachine=IndicatorPhaseMachine()
     private val indicatorRoundEndDetector=IndicatorRoundEndDetector()
     private val indicatorReacquisitionGate=IndicatorReacquisitionGate(requiredStableFrames=2)
+    private val indicatorEvidenceContinuity=IndicatorEvidenceContinuity()
     private val videoAnalyser=VideoRoundAnalyser()
     private lateinit var analysisThread:HandlerThread
     private lateinit var analysisHandler:Handler
@@ -84,6 +86,8 @@ class ScreenMonitorService : Service() {
     private var lastPublishedStatus=""
     private var lastPublishedStatement=""
     private var lastPublishedPre=false
+    // Monotonic guard prevents an older queued status from overwriting a newer one.
+    private val statusUiSequence = AtomicLong(0L)
     private var overlayExpanded=true
     private var overlayTextSize=13f
     private var pinchStartDistance=0f
@@ -358,6 +362,8 @@ class ScreenMonitorService : Service() {
         // timestamp, not the later time at which OCR/visual analysis finishes.
         val phaseNowMs=capturedAtElapsedMs
         val wallNowMs=System.currentTimeMillis()
+        val roundResultLayoutVisible =
+            AviatorRoundLayoutPolicy.isResultLayout(textEvidence, wallNowMs)
         val previousIndicatorPhase=indicatorPhaseMachine.phase
         val previousRoundStartGeneration=indicatorPhaseMachine.roundStartGeneration
         val previousRoundEndGeneration=indicatorPhaseMachine.roundEndGeneration
@@ -370,7 +376,8 @@ class ScreenMonitorService : Service() {
         val fallbackEndConfirmed=wasRoundActive && !inferredRoundRestart &&
             indicatorRoundEndDetector.isConfirmed(phaseNowMs,wallNowMs,textEvidence)
         val endConfirmed=inferredRoundRestart ||
-            (!visualLive && (textEvidence.endConfirmed || fallbackEndConfirmed))
+            textEvidence.endConfirmed ||
+            (fallbackEndConfirmed && (!visualLive || roundResultLayoutVisible))
         val aviatorScreenPresent=visualLive || endConfirmed ||
             textVerifier.isAviatorScreenVisible(wallNowMs)
         indicatorPhaseMachine.observeScreenPresence(aviatorScreenPresent,nowMs=phaseNowMs)
@@ -391,6 +398,7 @@ class ScreenMonitorService : Service() {
             // next Aviator visit starts with a clean identity and round baseline.
             indicatorRoundEndDetector.reset()
             indicatorReacquisitionGate.reset()
+            indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=0L
             indicatorWasLongRound=false
             indicatorPreScore=0.0
@@ -422,6 +430,7 @@ class ScreenMonitorService : Service() {
                 state.planeX,state.planeY,w,h
             )
             indicatorReacquisitionGate.reset()
+            indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=phaseNowMs
             indicatorRedCapturedAtElapsedMs=0L
             indicatorRedProcessedAtElapsedMs=0L
@@ -466,6 +475,7 @@ class ScreenMonitorService : Service() {
             // The restart path requires prior flight progress and fresh bet-ready OCR.
             indicatorRoundEndDetector.reset()
             indicatorReacquisitionGate.reset()
+            indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=0L
             indicatorWasLongRound=false
             indicatorPreScore=0.0
@@ -510,16 +520,35 @@ class ScreenMonitorService : Service() {
         val detectorEvidenceLost=indicatorPhaseMachine.isRoundActive &&
             currentIndicatorPhase!=IndicatorPhase.RED && !visualLive
         if(detectorEvidenceLost){
-            // Invalidate temporal evidence after even a one-frame miss. Preserve the
-            // per-round baseline, opening plane position and elapsed flight clock.
-            indicatorPreHold=0
-            indicatorPreScore=0.0
-            indicatorLastFrameAtMs=0L
-            indicatorChanges.clear()
+            // Keep the round's baseline and recent valid samples through a short
+            // visual dropout. The recovery gate still requires two stable frames;
+            // the evidence-continuity policy decides whether the gap is long enough
+            // to start a fresh temporal evidence epoch.
+            indicatorEvidenceContinuity.markMissing(phaseNowMs)
             indicatorPreDetected=false
             lastMove=0.0
             lastPlaneX=Float.NaN
             lastPlaneY=Float.NaN
+        }
+
+        if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition){
+            val recovery=indicatorEvidenceContinuity.recover(phaseNowMs)
+            if(recovery!=null){
+                if(recovery.shouldResetTemporalEvidence){
+                    indicatorPreHold=0
+                    indicatorPreScore=0.0
+                    indicatorLastFrameAtMs=0L
+                    indicatorChanges.clear()
+                }else{
+                    // Decay toward the round's opening baseline across the missing
+                    // interval instead of either trusting stale evidence or erasing it.
+                    indicatorPreScore=indicatorBaselineScore+
+                        (indicatorPreScore-indicatorBaselineScore)*recovery.scoreRetention
+                    indicatorPreHold=(indicatorPreHold-recovery.holdDecaySteps).coerceAtLeast(0)
+                    // Start a fresh frame cadence after the two-frame reacquisition.
+                    indicatorLastFrameAtMs=phaseNowMs
+                }
+            }
         }
 
         indicatorRoundActive=indicatorPhaseMachine.isRoundActive
@@ -533,7 +562,7 @@ class ScreenMonitorService : Service() {
         var debugEvidence=false
         var debugIndependentSignals=0
 
-        if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition){
+        if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition && !roundResultLayoutVisible){
             indicatorFrames++
             // Keep trend samples strictly within this confirmed round. The opening
             // frame is retained instead of being discarded by the BLACK -> GREEN reset.
@@ -565,8 +594,10 @@ class ScreenMonitorService : Service() {
             // trend and a robust four-sample opening baseline so short rounds do not
             // spend too long calibrating before the late visual change is evaluated.
             val indicatorTrend=if(indicatorChanges.size>=4) changeTrend(indicatorChanges) else 0.5
-            val aircraftSignal=(state.planeScore*0.65+
-                state.aircraftBehaviourScore*0.35).coerceIn(0.0,1.0)
+            // Plane presence and smooth tracking are not pre-fly evidence.
+            // Score only a loss of aircraft shape/trajectory continuity; normal
+            // flight movement is tracked separately and cannot corroborate RED.
+            val aircraftSignal=(1.0-state.aircraftBehaviourScore).coerceIn(0.0,1.0)
             val movementSignal=(lastMove*0.55+
                 state.movementScore*0.45).coerceIn(0.0,1.0)
             val signals=PreFlySignals(
@@ -584,9 +615,9 @@ class ScreenMonitorService : Service() {
             debugMultiplier=multiplierBehaviour.changeScore
             debugCandidate=candidate
 
-            // Two opening observations allow very short rounds to be evaluated
-            // earlier. A two-sample baseline uses a stricter, three-signal path.
-            if(indicatorBaseline.size<2){
+            // Collect four opening observations for a stable normal baseline.
+            // The separately gated ultra-short path can begin after two samples.
+            if(PreFlyTiming.shouldCollectOpeningBaseline(indicatorBaseline.size)){
                 indicatorBaseline.addLast(candidate)
                 indicatorBaselineScore=PreFlyTiming.medianBaseline(indicatorBaseline.toList())
             }
@@ -623,23 +654,26 @@ class ScreenMonitorService : Service() {
             // six warning checks below are evaluated only after a real round has
             // enough opening samples and measured aircraft travel.
             val isLongRound=roundElapsedMs>=PreFlyTiming.LONG_ROUND_THRESHOLD_MS
-            val fastShortPathReady = !isLongRound &&
-                baselineSampleCount in 2..4 &&
-                indicatorFrames >= 5 &&
-                indicatorFlightProgress >= 0.08
-            val normalPathReady = !isLongRound &&
-                baselineReady &&
-                baselineSampleCount >= 3 &&
-                indicatorFrames >= 8 &&
-                indicatorFlightProgress >= 0.18
+            val ultraShortPathReady = PreFlyTiming.isUltraShortPathReady(
+                roundElapsedMs, baselineSampleCount, indicatorFrames, indicatorFlightProgress
+            )
+            val fastShortPathReady = PreFlyTiming.isFastShortPathReady(
+                isLongRound, baselineSampleCount, indicatorFrames, indicatorFlightProgress
+            )
+            val normalPathReady = PreFlyTiming.isNormalPathReady(
+                isLongRound, baselineReady, baselineSampleCount, indicatorFrames,
+                indicatorFlightProgress
+            )
+            val useUltraShortThresholds = ultraShortPathReady && !normalPathReady
             val longPathReady = isLongRound &&
                 baselineReady &&
                 baselineSampleCount >= 2 &&
                 indicatorFrames >= 16 &&
                 indicatorFlightProgress >= 0.08
             val warningPathReady = !roundResumed &&
-                (fastShortPathReady || normalPathReady || longPathReady)
-            val useFastShortThresholds = fastShortPathReady && !normalPathReady
+                (ultraShortPathReady || fastShortPathReady || normalPathReady || longPathReady)
+            val useFastShortThresholds =
+                fastShortPathReady && !normalPathReady && !useUltraShortThresholds
 
             // The requested six checks are independent warning requirements:
             // visual trend, rise above the opening baseline, candidate score,
@@ -649,21 +683,25 @@ class ScreenMonitorService : Service() {
             val baselineRise = candidate - indicatorBaselineScore
             val trendCheck = when {
                 isLongRound -> signals.trend >= 0.58
+                useUltraShortThresholds -> signals.trend >= 0.62
                 useFastShortThresholds -> signals.trend >= 0.76
                 else -> signals.trend >= 0.62
             }
             val baselineRiseCheck = when {
                 isLongRound -> baselineRise >= max(0.01, indicatorBaselineScore * 0.05)
+                useUltraShortThresholds -> baselineRise >= 0.025
                 useFastShortThresholds -> baselineRise >= 0.075
                 else -> baselineRise >= 0.06
             }
             val candidateScoreCheck = when {
                 isLongRound -> candidate >= max(0.18, indicatorBaselineScore)
+                useUltraShortThresholds -> candidate >= max(0.36, indicatorBaselineScore * 1.05)
                 useFastShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.25)
                 else -> candidate >= max(0.34, indicatorBaselineScore * 1.28)
             }
             val smoothedScoreCheck = when {
                 isLongRound -> indicatorPreScore >= max(0.20, indicatorBaselineScore)
+                useUltraShortThresholds -> indicatorPreScore >= max(0.36, indicatorBaselineScore + 0.02)
                 useFastShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.06)
                 else -> indicatorPreScore >= max(0.40, indicatorBaselineScore + 0.05)
             }
@@ -671,7 +709,7 @@ class ScreenMonitorService : Service() {
             val corroborationCheck = if (isLongRound) {
                 val longTrend = signals.trend >= 0.58
                 val longCentral = signals.central >= 0.10
-                val longPlane = signals.plane >= 0.08
+                val longPlane = signals.plane >= 0.20
                 val longMovement = signals.movement >= 0.06
                 val longMultiplier = signals.multiplier >= 0.10
                 val longCount =
@@ -680,43 +718,50 @@ class ScreenMonitorService : Service() {
                     (if (longPlane) 1 else 0) +
                     (if (longMovement) 1 else 0) +
                     (if (longMultiplier) 1 else 0)
+                // Ordinary aircraft travel is expected throughout a live round.
+                // Only a tracked-aircraft discontinuity or independent multiplier
+                // appearance change may corroborate a visual-change channel.
                 val longPaired =
-                    (longTrend && (longCentral || longPlane || longMovement || longMultiplier)) ||
-                    (longCentral && (longPlane || longMovement || longMultiplier)) ||
-                    (longMovement && (longPlane || longMultiplier)) ||
+                    (longTrend && (longCentral || longPlane || longMultiplier)) ||
+                    (longCentral && (longPlane || longMultiplier)) ||
                     (longPlane && longMultiplier)
                 val longVisual = longTrend || longCentral
-                val longAircraft = longPlane || longMovement
+                val longAircraftAnomaly = longPlane
                 longCount >= 2 && longPaired && longVisual &&
-                    (longAircraft || longMultiplier)
+                    (longAircraftAnomaly || longMultiplier)
             } else {
                 val trendEvidence = signals.trend >= 0.62
                 val centralEvidence = signals.central >= 0.13
-                val planeEvidence = signals.plane >= 0.10
+                val planeEvidence = signals.plane >= 0.08
                 val movementEvidence = signals.movement >= 0.11
                 val multiplierEvidence = signals.multiplier >= 0.12
-                val pairedEvidence =
-                    (trendEvidence && (centralEvidence || planeEvidence || movementEvidence || multiplierEvidence)) ||
-                    (centralEvidence && (planeEvidence || movementEvidence || multiplierEvidence)) ||
-                    (movementEvidence && (planeEvidence || multiplierEvidence)) ||
-                    (planeEvidence && multiplierEvidence)
-                independentSignals >= (if (useFastShortThresholds) 3 else 2) &&
+                // Corroboration must cross evidence groups: a visual-change
+                // channel plus aircraft motion/behaviour or multiplier appearance.
+                // Two closely related visual checks cannot corroborate each other.
+                val visualEvidence = trendEvidence || centralEvidence
+                // Raw movement is normal in every flight. Require an aircraft
+                // tracking anomaly or multiplier-appearance change as the distinct
+                // corroborator, rather than counting the plane's ordinary travel.
+                val independentBehaviourEvidence = planeEvidence || multiplierEvidence
+                val pairedEvidence = visualEvidence && independentBehaviourEvidence
+                independentSignals >= (if (useUltraShortThresholds) 2 else if (useFastShortThresholds) 3 else 2) &&
                     pairedEvidence
             }
 
-            val liveCheckCount =
-                (if (trendCheck) 1 else 0) +
-                (if (baselineRiseCheck) 1 else 0) +
-                (if (candidateScoreCheck) 1 else 0) +
-                (if (smoothedScoreCheck) 1 else 0) +
-                (if (corroborationCheck) 1 else 0)
-            val evidenceBuilding = warningPathReady && liveCheckCount >= 4
+            val evidenceBuilding = warningPathReady &&
+                PreFlyAwayWarningGate.isEvidenceBuilding(
+                    visualTrend = trendCheck,
+                    baselineRise = baselineRiseCheck,
+                    candidateScore = candidateScoreCheck,
+                    smoothedPreWarningScore = smoothedScoreCheck,
+                    corroboratingEvidence = corroborationCheck
+                )
             debugEvidence = evidenceBuilding
 
             if(isLongRound && !indicatorWasLongRound){
-                // Do not carry pre-boundary short/medium evidence into the
-                // independent long-round confirmation streak.
-                indicatorPreHold=0
+                // Keep at most one prior confirmation; the current frame must
+                // still satisfy the long-round checks before the hold can reach 2.
+                indicatorPreHold=PreFlyTiming.carryIntoLongRoundHold(indicatorPreHold)
             }
             indicatorWasLongRound=isLongRound
             val requiredConfirmations=PreFlyTiming.requiredConfirmations(
@@ -737,7 +782,7 @@ class ScreenMonitorService : Service() {
                 sustainedEvidence = sustainedCheck
             )
 
-            // Freeze baseline learning while four live checks are present, so
+            // Freeze baseline learning while independently corroborated evidence builds, so
             // the opening reference cannot drift upward during a warning streak.
             if(!roundResumed && baselineReady && !evidenceBuilding && PreFlyTiming.shouldLearnBaseline(
                 candidate=candidate,
@@ -770,11 +815,11 @@ class ScreenMonitorService : Service() {
                 }
             }
         }else if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN){
-            // Do not accumulate evidence during a miss or either fresh reacquisition
-            // frame. The round clock and learned baseline remain intact.
-            indicatorPreHold=0
-            indicatorLastFrameAtMs=0L
-            if(skipForReacquisition) indicatorChanges.clear()
+            // A missing frame or either stable reacquisition frame contributes no
+            // new score. Keep prior evidence bounded by the recovery policy above.
+            if(indicatorPhaseMachine.isRoundActive && !visualLive){
+                indicatorEvidenceContinuity.markMissing(phaseNowMs)
+            }
         }
 
         // Round video recording, saving, and post-round analysis are intentionally
@@ -1046,7 +1091,11 @@ class ScreenMonitorService : Service() {
         val processedAt=eventProcessedAtElapsedMs ?: SystemClock.elapsedRealtime()
         val eventAt=eventElapsedMs ?: processedAt
         val recordedRounds=store.all().size
-        main.post{
+        val uiSequence=statusUiSequence.incrementAndGet()
+        val updateUi=Runnable {
+            // Statuses can be queued from capture, frame-analysis and service threads.
+            // Ignore an older queued message if a newer phase was published meanwhile.
+            if(statusUiSequence.get()!=uiSequence) return@Runnable
             overlay?.text=buildOverlayText(status,pre)
             overlay?.textSize=overlayTextSize
             overlay?.setTextColor(0xFFFFFFFF.toInt())
@@ -1068,6 +1117,14 @@ class ScreenMonitorService : Service() {
                     .putExtra(EXTRA_EVENT_PROCESSING_MS,eventProcessingMs)
                     .putExtra(EXTRA_EVENT_UI_UPDATED_ELAPSED_MS,uiUpdatedAt)
             )
+        }
+        // Fast-round alerts have a narrow actionable window. Prioritize the RED UI
+        // update ahead of ordinary queued UI work without allowing stale statuses
+        // to overwrite the latest phase.
+        if(status=="PRE-FLY-AWAY DETECTED" && pre) {
+            main.postAtFrontOfQueue(updateUi)
+        } else {
+            main.post(updateUi)
         }
     }
 

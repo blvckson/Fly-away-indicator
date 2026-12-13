@@ -1,11 +1,13 @@
 package com.blvckson.flyawayindicator
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PreFlyAwayWarningGateTest {
     @Test
-    fun allCombinationsWithFiveOrSixSignalsTrigger() {
+    fun fiveOfSixCombinationsTriggerOnlyWhenCorroborationIsPresent() {
         for (mask in 0 until 64) {
             val checks = BooleanArray(6) { bit -> (mask and (1 shl bit)) != 0 }
             val actual = PreFlyAwayWarningGate.isTriggered(
@@ -18,16 +20,47 @@ class PreFlyAwayWarningGateTest {
             )
             assertEquals(
                 "Unexpected result for six-signal combination $mask",
-                Integer.bitCount(mask) >= 5,
+                checks[4] && Integer.bitCount(mask) >= 5,
                 actual
             )
         }
     }
 
     @Test
-    fun fourLiveSignalsNeedSustainedEvidence() {
+    fun sustainedHoldOnlyAccumulatesFromCorroboratedEvidence() {
+        assertFalse(
+            PreFlyAwayWarningGate.isEvidenceBuilding(
+                visualTrend = true,
+                baselineRise = true,
+                candidateScore = true,
+                smoothedPreWarningScore = true,
+                corroboratingEvidence = false
+            )
+        )
+        assertFalse(
+            PreFlyAwayWarningGate.isEvidenceBuilding(
+                visualTrend = true,
+                baselineRise = true,
+                candidateScore = false,
+                smoothedPreWarningScore = false,
+                corroboratingEvidence = true
+            )
+        )
+        assertTrue(
+            PreFlyAwayWarningGate.isEvidenceBuilding(
+                visualTrend = true,
+                baselineRise = true,
+                candidateScore = true,
+                smoothedPreWarningScore = false,
+                corroboratingEvidence = true
+            )
+        )
+    }
+
+    @Test
+    fun sustainedEvidenceCannotReplaceIndependentCorroboration() {
         assertEquals(
-            true,
+            false,
             PreFlyAwayWarningGate.isTriggered(
                 visualTrend = true,
                 baselineRise = true,
@@ -38,14 +71,25 @@ class PreFlyAwayWarningGateTest {
             )
         )
         assertEquals(
-            false,
+            true,
             PreFlyAwayWarningGate.isTriggered(
                 visualTrend = true,
                 baselineRise = true,
                 candidateScore = true,
                 smoothedPreWarningScore = true,
-                corroboratingEvidence = false,
+                corroboratingEvidence = true,
                 sustainedEvidence = false
+            )
+        )
+        assertEquals(
+            true,
+            PreFlyAwayWarningGate.isTriggered(
+                visualTrend = true,
+                baselineRise = true,
+                candidateScore = true,
+                smoothedPreWarningScore = false,
+                corroboratingEvidence = true,
+                sustainedEvidence = true
             )
         )
     }

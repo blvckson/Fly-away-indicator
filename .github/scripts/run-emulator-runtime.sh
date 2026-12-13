@@ -35,17 +35,31 @@ adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 
 # The APKs are already installed, so avoid another install that could disturb
 # the overlay permission while the instrumentation runner starts.
+mkdir -p app/build/reports/androidTests/connected app/build/reports/aviator-timing
+adb logcat -c || true
 set +e
 run_gradle_with_retry connectedDebugAndroidTest -x installDebug -x installDebugAndroidTest
 test_result=$?
 set -e
 
-mkdir -p app/build/reports/androidTests/connected app/build/reports/aviator-timing
 adb pull /sdcard/aviator-replay-failure.png app/build/reports/androidTests/connected/aviator-replay-failure.png || true
-# Export the per-round warning timing measurements from app-private storage.
-# This avoids Android 8.1 shared-storage path and mount differences.
+
+# Capture the instrumentation process' per-round measurements before the
+# emulator is shut down. The Gradle connected-test task may uninstall the
+# target package after completion, so run-as against app-private files is only
+# a best-effort fallback; logcat remains available after the app is removed.
+adb logcat -d -v threadtime > app/build/reports/aviator-timing/android-logcat.txt || true
+grep -F "AVIATOR_REPLAY_RESULT" app/build/reports/aviator-timing/android-logcat.txt \
+  > app/build/reports/aviator-timing/warning-timing-results.txt || true
+
+# Keep a raw copy of the app-private CSV if the package is still installed.
 adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing.csv \
-  > app/build/reports/aviator-timing/warning-timing.csv || true
+  > app/build/reports/aviator-timing/warning-timing.csv 2>/dev/null || true
 adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing-summary.txt \
-  > app/build/reports/aviator-timing/warning-timing-summary.txt || true
+  > app/build/reports/aviator-timing/warning-timing-summary.txt 2>/dev/null || true
+
+if [[ ! -s app/build/reports/aviator-timing/warning-timing-results.txt ]]; then
+  printf '%s\\n' "No AVIATOR_REPLAY_RESULT lines found in emulator logcat." \
+    > app/build/reports/aviator-timing/warning-timing-results.txt
+fi
 exit "$test_result"

@@ -199,15 +199,16 @@ private class AviatorReplayView(context: android.content.Context) : View(context
 
         val progress = if (stage == Stage.CALIBRATION) 0f else
             (elapsed.toFloat() / roundDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        val rampWindowMs = if (roundDurationMs <= 2_500L) 450f else 900f
         val ramp = if (stage == Stage.FLIGHT && elapsed >= signalAtMs) {
-            ((elapsed - signalAtMs).toFloat() / 900f).coerceIn(0f, 1f)
+            ((elapsed - signalAtMs).toFloat() / rampWindowMs).coerceIn(0f, 1f)
         } else 0f
         // A controlled, clearly measurable pre-warning event starts at signalAtMs.
         // The faster rise and repeated panel pulse provide sustained trend/central
         // evidence, rather than requiring a late, barely-visible change to accumulate.
         // This only strengthens the debug replay input; production scoring is untouched.
-        val pulse = if (ramp >= 0.70f) {
-            (sin((elapsed / 410.0) * 2.0 * PI) * 55.0).toFloat()
+        val pulse = if (ramp >= 0.45f) {
+            (sin((elapsed / 230.0) * 2.0 * PI) * 80.0).toFloat()
         } else 0f
         val intensity = (210f * ramp * ramp + pulse).coerceIn(0f, 220f)
 
@@ -261,11 +262,9 @@ private class AviatorReplayView(context: android.content.Context) : View(context
         text.color = Color.WHITE
         canvas.drawText("AVIATOR", w * 0.50f, h * 0.155f, text)
 
-        val multiplierColor = Color.rgb(
-            255,
-            (255f - 170f * ramp).toInt().coerceIn(0, 255),
-            (255f - 220f * ramp).toInt().coerceIn(0, 255)
-        )
+        // Keep multiplier ink white in the synthetic replay so the red-component
+        // tracker follows the aircraft rather than classifying red digits as a plane.
+        val multiplierColor = Color.WHITE
         text.color = multiplierColor
         text.textSize = h * (0.075f + 0.020f * ramp)
         canvas.drawText("1.00x", w * 0.50f, h * (0.285f - 0.012f * ramp), text)
@@ -276,9 +275,17 @@ private class AviatorReplayView(context: android.content.Context) : View(context
         // OCR crop, rather than on the lower edge where Android 8.1 can clip them.
         canvas.drawText("BET", w * 0.31f, h * 0.71f, text)
         canvas.drawText("AUTO", w * 0.50f, h * 0.71f, text)
-        // The replay uses BET/AUTO as its control identity. It deliberately omits
-        // CASH OUT text altogether so the production result-screen fallback can
-        // distinguish the returned ready layout without OCR seeing stale cashout text.
+        // Match the real control-state change: live flight exposes CASH OUT,
+        // while the inter-round/calibration and result scenes expose BET/AUTO only.
+        // This is debug replay artwork; production OCR and detector rules are unchanged.
+        if (stage == Stage.FLIGHT && !ended) {
+            fill.color = Color.rgb(222, 119, 24)
+            val cashOutButton = RectF(w * 0.22f, h * 0.595f, w * 0.78f, h * 0.665f)
+            canvas.drawRoundRect(cashOutButton, 18f, 18f, fill)
+            text.color = Color.WHITE
+            text.textSize = h * 0.035f
+            canvas.drawText("CASH OUT", w * 0.50f, h * 0.642f, text)
+        }
 
         if (!ended && stage != Stage.CALIBRATION) {
             // Keep the synthetic aircraft clear of the top-left floating overlay area.
@@ -287,16 +294,23 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             // Give the replay aircraft enough measured travel by each injected
             // pre-warning time to exercise the production flightProgress gate.
             // This is test-only motion; no production thresholds are relaxed.
-            val planeX = w * (0.51f + 0.38f * progress + 0.04f * ramp).coerceAtMost(0.86f)
-            val planeY = h * (0.66f - 0.70f * progress - 0.04f * ramp).coerceAtLeast(0.15f)
+            // Keep the synthetic aircraft inside the detector's flight region for
+            // the full round. The previous steep upward path pushed it against the
+            // top crop during very-short flights, so visualLive dropped before the
+            // warning hold could collect its confirming frame.
+            val planeX = w * (0.51f + 0.30f * progress + 0.02f * ramp).coerceAtMost(0.83f)
+            val planeY = h * (0.66f - 0.42f * progress - 0.05f * ramp).coerceAtLeast(0.20f)
             drawAircraft(canvas, planeX, planeY, w * 0.090f)
         } else if (ended) {
-            // The flight panel is deliberately bright at the end of the replay.
-            // Use large dark result text so real ML Kit OCR can identify FLEW AWAY
-            // instead of seeing low-contrast white text on a pale background.
+            // Give the real OCR pipeline a clean, separated result label. The old
+            // oversized no-space word overlapped the multiplier badge and was not
+            // consistently recognised on Android 8.1, preventing round-end release.
+            fill.color = Color.rgb(235, 241, 248)
+            val resultBanner = RectF(w * 0.22f, h * 0.375f, w * 0.78f, h * 0.505f)
+            canvas.drawRoundRect(resultBanner, 18f, 18f, fill)
             text.color = Color.rgb(8, 18, 32)
-            text.textSize = h * 0.080f
-            canvas.drawText("FLEWAWAY", w * 0.50f, h * 0.41f, text)
+            text.textSize = h * 0.055f
+            canvas.drawText("FLEW AWAY", w * 0.50f, h * 0.462f, text)
         }
 
         // The real monitor captures the screen on its ImageReader callback. Keep

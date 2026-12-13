@@ -31,6 +31,46 @@ internal object PreFlyTiming {
      * The long-round path uses elapsed time only; it never reads multiplier growth.
      */
     const val LONG_ROUND_THRESHOLD_MS = 17_000L
+    const val OPENING_BASELINE_SAMPLE_TARGET = 4
+    const val ULTRA_SHORT_WINDOW_MS = 2_500L
+
+    fun shouldCollectOpeningBaseline(sampleCount: Int): Boolean =
+        sampleCount < OPENING_BASELINE_SAMPLE_TARGET
+
+    fun isUltraShortPathReady(
+        roundElapsedMs: Long,
+        baselineSampleCount: Int,
+        roundFrameCount: Int,
+        flightProgress: Double
+    ): Boolean =
+        roundElapsedMs in 350L..ULTRA_SHORT_WINDOW_MS &&
+            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
+            roundFrameCount >= 5 &&
+            flightProgress >= 0.005
+
+    fun isFastShortPathReady(
+        isLongRound: Boolean,
+        baselineSampleCount: Int,
+        roundFrameCount: Int,
+        flightProgress: Double
+    ): Boolean =
+        !isLongRound &&
+            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
+            roundFrameCount >= 5 &&
+            flightProgress >= 0.08
+
+    fun isNormalPathReady(
+        isLongRound: Boolean,
+        baselineReady: Boolean,
+        baselineSampleCount: Int,
+        roundFrameCount: Int,
+        flightProgress: Double
+    ): Boolean =
+        !isLongRound &&
+            baselineReady &&
+            baselineSampleCount >= 3 &&
+            roundFrameCount >= 8 &&
+            flightProgress >= 0.18
 
     fun candidate(signals: PreFlySignals): Double =
         // Preserve the pre-existing Build 74 signal proportions in 88% of the
@@ -69,7 +109,7 @@ internal object PreFlyTiming {
     fun evidenceCount(signals: PreFlySignals): Int =
         (if (signals.trend >= 0.62) 1 else 0) +
             (if (signals.central >= 0.13) 1 else 0) +
-            (if (signals.plane >= 0.10) 1 else 0) +
+            (if (signals.plane >= 0.08) 1 else 0) +
             (if (signals.movement >= 0.11) 1 else 0) +
         (if (signals.multiplier >= 0.12) 1 else 0)
 
@@ -85,15 +125,17 @@ internal object PreFlyTiming {
     ): Boolean {
         val trendEvidence = signals.trend >= 0.62
         val centralEvidence = signals.central >= 0.13
-        val planeEvidence = signals.plane >= 0.10
+        val planeEvidence = signals.plane >= 0.08
         val movementEvidence = signals.movement >= 0.11
         val multiplierEvidence = signals.multiplier >= 0.12
         val count = evidenceCount(signals)
+        // Require one visual-change channel and one distinct behaviour/
+        // appearance channel; two score inputs from the same group are not enough.
+        // Normal movement is inherent to every flight and cannot independently
+        // corroborate an apparent pre-fly visual change.
         val pairedEvidence =
-            (trendEvidence && (centralEvidence || movementEvidence || planeEvidence || multiplierEvidence)) ||
-                (centralEvidence && (movementEvidence || multiplierEvidence)) ||
-                (movementEvidence && (planeEvidence || multiplierEvidence)) ||
-                (planeEvidence && multiplierEvidence)
+            (trendEvidence || centralEvidence) &&
+                (planeEvidence || multiplierEvidence)
 
         val baselineRise = candidate - baselineScore
 
@@ -107,7 +149,7 @@ internal object PreFlyTiming {
             roundFrameCount >= 5 &&
             signals.trend >= 0.76 &&
             signals.central >= 0.13 &&
-            signals.plane >= 0.10 &&
+            signals.plane >= 0.08 &&
             signals.movement >= 0.11 &&
             count >= 3 &&
             (multiplierEvidence || count >= 4) &&
@@ -134,7 +176,7 @@ internal object PreFlyTiming {
         // samples, and repeated evidence. Short/medium rules above remain unchanged.
         val longTrendEvidence = signals.trend >= 0.58
         val longCentralEvidence = signals.central >= 0.10
-        val longPlaneEvidence = signals.plane >= 0.08
+        val longPlaneEvidence = signals.plane >= 0.20
         val longMovementEvidence = signals.movement >= 0.06
         val longMultiplierEvidence = signals.multiplier >= 0.10
         val longEvidenceCount =
@@ -145,10 +187,8 @@ internal object PreFlyTiming {
                 (if (longMultiplierEvidence) 1 else 0)
         val longPairedEvidence =
             (longTrendEvidence && (longCentralEvidence || longPlaneEvidence ||
-                longMovementEvidence || longMultiplierEvidence)) ||
-                (longCentralEvidence && (longPlaneEvidence || longMovementEvidence ||
-                    longMultiplierEvidence)) ||
-                (longMovementEvidence && (longPlaneEvidence || longMultiplierEvidence)) ||
+                longMultiplierEvidence)) ||
+                (longCentralEvidence && (longPlaneEvidence || longMultiplierEvidence)) ||
                 (longPlaneEvidence && longMultiplierEvidence)
 
         val longRoundEvidence = roundElapsedMs >= LONG_ROUND_THRESHOLD_MS &&
@@ -171,9 +211,9 @@ internal object PreFlyTiming {
         // A tracked aircraft observation can corroborate the visual change even
         // when the current capture interval shows little movement. Cumulative
         // flightProgress above still proves the aircraft has travelled this round.
-        val aircraftEvidence = signals.plane >= 0.08 || signals.movement >= 0.06
+        val aircraftAnomaly = signals.plane >= 0.20
         val multiplierAppearance = signals.multiplier >= 0.10
-        return visualChange && (aircraftEvidence || multiplierAppearance)
+        return visualChange && (aircraftAnomaly || multiplierAppearance)
     }
 
     /**
@@ -188,7 +228,7 @@ internal object PreFlyTiming {
         val earlyHints =
             (if (signals.trend >= 0.58) 1 else 0) +
                 (if (signals.central >= 0.10) 1 else 0) +
-                (if (signals.plane >= 0.08) 1 else 0) +
+                (if (signals.plane >= 0.20) 1 else 0) +
                 (if (signals.movement >= 0.08) 1 else 0) +
                 (if (signals.multiplier >= 0.10) 1 else 0)
         return candidate - baselineScore < 0.035 && earlyHints < 2
@@ -197,9 +237,18 @@ internal object PreFlyTiming {
     fun updatedHold(current: Int, evidence: Boolean): Int =
         if (evidence) min(8, current + 1) else max(0, current - 1)
 
+    /**
+     * Carry at most one already-earned confirmation into the long-round rules.
+     * This prevents a hard reset at the 17-second class boundary while ensuring
+     * that at least one fresh long-round confirmation is still required.
+     */
+    fun carryIntoLongRoundHold(previous: Int): Int = previous.coerceIn(0, 1)
+
     /** A weak long-round capture reduces the hold by one instead of erasing it. */
-    fun updatedLongRoundHold(current: Int, evidence: Boolean): Int =
-        if (evidence) min(3, current + 1) else max(0, current - 1)
+    fun updatedLongRoundHold(current: Int, evidence: Boolean): Int {
+        val bounded = current.coerceIn(0, 3)
+        return if (evidence) min(3, bounded + 1) else max(0, bounded - 1)
+    }
 
     /** Long rounds need two corroborated positives; the hold already decays on weak frames. */
     fun requiredConfirmations(

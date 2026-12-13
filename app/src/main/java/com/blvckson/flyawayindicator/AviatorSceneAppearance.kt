@@ -30,14 +30,15 @@ internal data class AviatorSceneAppearance(
     fun diagnosticLine(): String {
         val glow = blueGlowCoverage + purpleGlowCoverage
         return "graph red=${percent(graphRedCoverage)}% " +
-            "extent=${percent(graphRedRightExtent)}% (Δ${signedPercent(redExtentDelta)}); " +
+            "extent=${percent(graphRedRightExtent)}% (Δ${signedPercent(redExtentDelta)}) " +
+            "center=${percent(graphRedVerticalCenter)}%; " +
             "glow blue/purple=${percent(blueGlowCoverage)}/${percent(purpleGlowCoverage)}% " +
             "(Δ${signedPercent(glowCoverageDelta)}); " +
             "bright=${percent(brightCoverage)}%; " +
             "luma=${percent(meanLuminance)}±${percent(luminanceSpread)}%; " +
             "edges=${percent(edgeActivity)}% " +
             "(Δ${signedPercent(edgeActivityDelta)}); " +
-            "redΔ=${signedPercent(redCoverageDelta)} glowΔ=${signedPercent(glow)}"
+            "redΔ=${signedPercent(redCoverageDelta)}"
     }
 
     private fun percent(value: Double): Int =

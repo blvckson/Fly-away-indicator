@@ -193,6 +193,12 @@ class PreFlyTimingTest {
             strong, candidate, 0.80, 0.50,
             baselineSampleCount = 2, roundFrameCount = 5, flightProgress = 0.09
         ))
+        // The opening baseline deque can grow beyond four entries as it becomes
+        // the rolling baseline. That must not disable the same fast-short evidence.
+        assertTrue(PreFlyTiming.isEvidence(
+            strong, candidate, 0.80, 0.50,
+            baselineSampleCount = 8, roundFrameCount = 8, flightProgress = 0.20
+        ))
     }
 
     @Test

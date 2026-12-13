@@ -57,6 +57,7 @@ class ScreenMonitorService : Service() {
     private val detector=LiveScreenDetector()
     private val textVerifier=AviatorTextVerifier()
     private val multiplierBehaviourTracker=MultiplierBehaviourTracker()
+    private val sceneAppearanceTracker=AviatorSceneAppearanceTracker()
     private val indicatorPhaseMachine=IndicatorPhaseMachine()
     private val indicatorRoundEndDetector=IndicatorRoundEndDetector()
     private val indicatorReacquisitionGate=IndicatorReacquisitionGate(requiredStableFrames=2)
@@ -136,6 +137,8 @@ class ScreenMonitorService : Service() {
     private var indicatorStartPlaneY=Float.NaN
     private var indicatorFlightProgress=0.0
     private var lastIndicatorSignalReport="Signal indices /100 — awaiting first live-round sample."
+    private var lastVisualObservationReport="Visual observations: waiting for first live-round frame."
+    private var lastVisualObservationAtMs=0L
     private var latchedRedSignalReport=""
     // Debug-build-only telemetry for round replay and capture-pipeline health.
     private var lastDebugFrameBroadcastAtMs=0L
@@ -331,6 +334,7 @@ class ScreenMonitorService : Service() {
         val state=detector.inspect(
             frame,textEvidence,multiplierBehaviour.samples,multiplierBehaviour.stabilityScore
         )
+        var sceneAppearance=sceneAppearanceTracker.observe(frame)
         val change=lastFrame?.let{frameDifference(it,frame)} ?: 0.0
         recentChanges.addLast(change)
         while(recentChanges.size>24)recentChanges.removeFirst()
@@ -509,8 +513,37 @@ class ScreenMonitorService : Service() {
                 multiplierBehaviourTracker.reset()
             }
         }
+        // Re-anchor descriptive scene deltas at a confirmed round/session
+        // boundary so lobby/result artwork is not mixed into a live-round trend.
+        if(screenSessionEnded || roundStarted || roundEnded){
+            sceneAppearanceTracker.reset()
+            sceneAppearance=sceneAppearanceTracker.observe(frame)
+            lastVisualObservationAtMs=0L
+        }
         val roundElapsedMs=if(indicatorRoundStartedAtMs>0L)
             (phaseNowMs-indicatorRoundStartedAtMs).coerceAtLeast(0L) else 0L
+
+        if(lastVisualObservationAtMs==0L || phaseNowMs-lastVisualObservationAtMs>=650L){
+            lastVisualObservationAtMs=phaseNowMs
+            val planeSummary=if(planePresent){
+                "plane@${(state.planeX/w.coerceAtLeast(1)*100f).toInt()}%," +
+                    "${(state.planeY/h.coerceAtLeast(1)*100f).toInt()}%"
+            }else "plane=not-seen"
+            lastVisualObservationReport=sceneAppearance.diagnosticLine() +
+                " | ${textEvidence.visualUiLine()} | $planeSummary" +
+                " continuity=${(state.aircraftBehaviourScore*100).toInt()}%" +
+                " movement=${(state.movementScore*100).toInt()}%" +
+                " multiplier-styleΔ=${(multiplierBehaviour.changeScore*100).toInt()}%"
+            val refreshSequence=statusUiSequence.get()
+            main.post {
+                if(statusUiSequence.get()==refreshSequence && overlayExpanded){
+                    overlay?.text=buildOverlayText(lastPublishedStatus.ifBlank {
+                        "ROUND VISUAL MONITORING"
+                    },lastPublishedPre)
+                    overlay?.textSize=overlayTextSize
+                }
+            }
+        }
 
         val skipForReacquisition=indicatorReacquisitionGate.shouldSkipScoring(
             roundActive=indicatorPhaseMachine.isRoundActive,
@@ -809,7 +842,8 @@ class ScreenMonitorService : Service() {
                     indicatorRedProcessingMs=(
                         indicatorRedProcessedAtElapsedMs-lastFrameProcessingStartedAtElapsedMs
                     ).coerceAtLeast(0L)
-                    latchedRedSignalReport=lastIndicatorSignalReport
+                    latchedRedSignalReport=lastIndicatorSignalReport +
+                        " | " + lastVisualObservationReport
                     // Vibrate only for the single permitted GREEN -> RED transition.
                     vibrateForPreFlyAway()
                 }
@@ -908,6 +942,21 @@ class ScreenMonitorService : Service() {
                     .putExtra("aircraftSignal",debugAircraft)
                     .putExtra("movementSignal",debugMovement)
                     .putExtra("multiplierSignal",debugMultiplier)
+                    .putExtra("graphRedCoverage",sceneAppearance.graphRedCoverage)
+                    .putExtra("graphRedExtent",sceneAppearance.graphRedRightExtent)
+                    .putExtra("graphRedVerticalCenter",sceneAppearance.graphRedVerticalCenter)
+                    .putExtra("blueGlowCoverage",sceneAppearance.blueGlowCoverage)
+                    .putExtra("purpleGlowCoverage",sceneAppearance.purpleGlowCoverage)
+                    .putExtra("brightCoverage",sceneAppearance.brightCoverage)
+                    .putExtra("meanLuminance",sceneAppearance.meanLuminance)
+                    .putExtra("luminanceSpread",sceneAppearance.luminanceSpread)
+                    .putExtra("edgeActivity",sceneAppearance.edgeActivity)
+                    .putExtra("redCoverageDelta",sceneAppearance.redCoverageDelta)
+                    .putExtra("redExtentDelta",sceneAppearance.redExtentDelta)
+                    .putExtra("glowCoverageDelta",sceneAppearance.glowCoverageDelta)
+                    .putExtra("luminanceDelta",sceneAppearance.luminanceDelta)
+                    .putExtra("edgeActivityDelta",sceneAppearance.edgeActivityDelta)
+                    .putExtra("uiVisualState",textEvidence.visualUiLine())
                     .putExtra("candidate",debugCandidate)
                     .putExtra("baselineScore",indicatorBaselineScore)
                     .putExtra("independentSignals",debugIndependentSignals)
@@ -1159,7 +1208,7 @@ class ScreenMonitorService : Service() {
         val recordingLine=if(recording) "Recorder: ON · Round $round · Frames $roundFrames" else "Recorder: OFF"
         val multiplier=if(endingMultiplier.isBlank()) "Final multiplier: reading / not confirmed" else "Final multiplier: $endingMultiplier"
         val analysis=if(status.contains("ANALYSIS PENDING")) "Analysis: queued" else if(status.contains("analysis complete",true) || status.contains("SAVED",true)) "Analysis: processing / saved" else "Analysis: waiting for round end"
-        return "$marker$status\n$recordingLine\n$multiplier\n$analysis\n— Recent activity (oldest → newest) —\n$current\nDrag to move · tap to collapse · pinch to resize"
+        return "$marker$status\n$recordingLine\n$multiplier\n$analysis\n— Live visual observations (descriptive, not prediction) —\n$lastVisualObservationReport\n— Recent activity (oldest → newest) —\n$current\nDrag to move · tap to collapse · pinch to resize"
     }
 
     private fun updateLivePreview(frame:Bitmap){

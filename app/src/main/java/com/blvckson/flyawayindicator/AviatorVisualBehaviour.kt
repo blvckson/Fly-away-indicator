@@ -37,7 +37,10 @@ internal data class AviatorTextEvidence(
     val autoControlPresent: Boolean = false,
     val winBannerPresent: Boolean = false,
     val historyPanelPresent: Boolean = false,
-    val brandMarkPresent: Boolean = false
+    val brandMarkPresent: Boolean = false,
+    // OCR's displayed value is retained for descriptive replay telemetry only.
+    // It is never passed to the RED-warning scorer.
+    val multiplierValue: Double? = null
 )
 
 internal data class MultiplierAppearance(

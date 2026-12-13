@@ -346,7 +346,7 @@ class ScreenMonitorService : Service() {
             textEvidence.observedAtMillis>0L &&
             // Keep the last valid multiplier box through brief OCR stalls on
             // very short rounds; the screen/round gates below still reject result UI.
-            multiplierTextAgeMs in 0L..5_000L &&
+            multiplierTextAgeMs in 0L..10_000L &&
             !textEvidence.endConfirmed &&
             !textEvidence.waitingForNextRoundPresent &&
             !textEvidence.winBannerPresent

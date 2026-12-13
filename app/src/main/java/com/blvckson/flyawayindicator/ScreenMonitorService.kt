@@ -57,6 +57,8 @@ class ScreenMonitorService : Service() {
     private val detector=LiveScreenDetector()
     private val textVerifier=AviatorTextVerifier()
     private val multiplierBehaviourTracker=MultiplierBehaviourTracker()
+    // Cached OCR geometry is sampled from live frames between OCR callbacks, so a fast visual change is not delayed by the OCR cadence.
+    private var lastMultiplierAppearanceSampleElapsedMs=0L
     private val multiplierProgressTracker=AviatorMultiplierProgressTracker()
     private val sceneAppearanceTracker=AviatorSceneAppearanceTracker()
     private val indicatorPhaseMachine=IndicatorPhaseMachine()
@@ -334,12 +336,28 @@ class ScreenMonitorService : Service() {
         var multiplierProgress=multiplierProgressTracker.observe(
             textEvidence.multiplierValue,textEvidence.observedAtMillis
         )
-        val multiplierAppearance=if(multiplierBehaviourTracker.needsSample(textEvidence.observedAtMillis)) {
-            MultiplierAppearanceSampler.sample(frame,textEvidence.multiplierBounds)
-        } else null
-        var multiplierBehaviour=multiplierBehaviourTracker.observe(
-            multiplierAppearance,textEvidence.observedAtMillis
-        )
+        // OCR locates the multiplier box, but OCR itself can take hundreds of
+        // milliseconds on Android 8.1. Re-sample that cached, fresh geometry from
+        // the captured frame at a bounded cadence so appearance changes are scored
+        // on the frame where they occur, not on the next OCR callback.
+        val multiplierTextAgeMs=System.currentTimeMillis()-textEvidence.observedAtMillis
+        val multiplierBoundsFresh=textEvidence.multiplierPresent &&
+            textEvidence.multiplierBounds?.isValid()==true &&
+            textEvidence.observedAtMillis>0L &&
+            multiplierTextAgeMs in 0L..1_200L &&
+            !textEvidence.endConfirmed &&
+            !textEvidence.waitingForNextRoundPresent &&
+            !textEvidence.winBannerPresent
+        val multiplierSampleDue=multiplierBoundsFresh &&
+            (lastMultiplierAppearanceSampleElapsedMs==0L ||
+                capturedAtElapsedMs-lastMultiplierAppearanceSampleElapsedMs>=100L)
+        var multiplierBehaviour=if(multiplierSampleDue) {
+            lastMultiplierAppearanceSampleElapsedMs=capturedAtElapsedMs
+            val appearance=MultiplierAppearanceSampler.sample(frame,textEvidence.multiplierBounds)
+            multiplierBehaviourTracker.observe(appearance,capturedAtElapsedMs)
+        } else {
+            multiplierBehaviourTracker.currentState()
+        }
         val state=detector.inspect(
             frame,textEvidence,multiplierBehaviour.samples,multiplierBehaviour.stabilityScore
         )
@@ -436,6 +454,7 @@ class ScreenMonitorService : Service() {
             lastPlaneY=Float.NaN
             detector.resetTracking()
             multiplierBehaviourTracker.reset()
+            lastMultiplierAppearanceSampleElapsedMs=0L
         }
 
         if(roundStarted){
@@ -467,6 +486,7 @@ class ScreenMonitorService : Service() {
             indicatorBaseline.clear()
             indicatorChanges.clear()
             multiplierBehaviour=multiplierBehaviourTracker.startRoundBaseline()
+            lastMultiplierAppearanceSampleElapsedMs=0L
             recentChanges.clear()
             lastMove=0.0
             lastPlaneX=Float.NaN

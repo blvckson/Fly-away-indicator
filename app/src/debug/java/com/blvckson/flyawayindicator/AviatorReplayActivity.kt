@@ -298,7 +298,18 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             // the full round. The previous steep upward path pushed it against the
             // top crop during very-short flights, so visualLive dropped before the
             // warning hold could collect its confirming frame.
-            val planeX = w * (0.51f + 0.30f * progress + 0.02f * ramp).coerceAtMost(0.83f)
+            // The controlled warning cue deliberately spans two independent
+            // evidence groups: the animated scene pulse above and a brief, sustained
+            // aircraft-trajectory disturbance here. The production scorer requires
+            // independent corroboration; a background-only pulse must not pass it.
+            val cueElapsedMs = (elapsed - signalAtMs).coerceAtLeast(0L)
+            val disturbanceEnvelope = (cueElapsedMs / 180.0).toFloat().coerceIn(0f, 1f)
+            val aircraftDisturbance = if (stage == Stage.FLIGHT && cueElapsedMs > 0L) {
+                0.045f * disturbanceEnvelope *
+                    sin((cueElapsedMs / 220.0) * 2.0 * PI).toFloat()
+            } else 0f
+            val planeX = (w * (0.51f + 0.30f * progress + 0.02f * ramp) +
+                w * aircraftDisturbance).coerceIn(w * 0.12f, w * 0.88f)
             val planeY = h * (0.66f - 0.42f * progress - 0.05f * ramp).coerceAtLeast(0.20f)
             drawAircraft(canvas, planeX, planeY, w * 0.090f)
         } else if (ended) {

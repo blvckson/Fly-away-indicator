@@ -35,6 +35,11 @@ class LiveScreenDetector {
     private var confidence = 0.0
     private var identityLatched = false
     private val aircraftBehaviourTracker = AircraftBehaviourTracker()
+    // A brief detector miss must not turn a still-live round into a false
+    // round boundary. The grace is separately gated by fresh CASH OUT OCR.
+    private val planeDetectionGrace = PlaneDetectionGrace()
+    private var lastSceneScore = 0.0
+    private var lastAircraftBehaviour = AircraftBehaviourState()
 
     /**
      * Clear per-round aircraft tracking after a completed round.
@@ -51,6 +56,9 @@ class LiveScreenDetector {
         missHits = 0
         confidence = 0.0
         aircraftBehaviourTracker.reset()
+        planeDetectionGrace.reset()
+        lastSceneScore = 0.0
+        lastAircraftBehaviour = AircraftBehaviourState()
     }
 
     /**
@@ -62,6 +70,9 @@ class LiveScreenDetector {
         lastPlaneX = Float.NaN
         lastPlaneY = Float.NaN
         aircraftBehaviourTracker.reset()
+        planeDetectionGrace.reset()
+        lastSceneScore = 0.0
+        lastAircraftBehaviour = AircraftBehaviourState()
     }
 
     /** Clear all tracking only after the verified Aviator screen session ends. */
@@ -177,24 +188,56 @@ class LiveScreenDetector {
             }
         }
 
+        val planeDetectedThisFrame = !bestX.isNaN() && !bestY.isNaN()
         var movementScore = 0.0
-        if (!bestX.isNaN() && !lastPlaneX.isNaN()) {
+        if (planeDetectedThisFrame && !lastPlaneX.isNaN()) {
             val d = sqrt((bestX - lastPlaneX) * (bestX - lastPlaneX) +
                 (bestY - lastPlaneY) * (bestY - lastPlaneY))
             movementScore = (d / (w * 0.025)).coerceIn(0.0, 1.0)
         }
-        val aircraftBehaviour = if (!bestX.isNaN() && !bestY.isNaN()) {
-            aircraftBehaviourTracker.observe(
+
+        val central = centralAppearance(frame)
+        val rawPlaneScore = if (planeDetectedThisFrame) {
+            (bestCount / 16.0).coerceIn(0.08, 1.0)
+        } else 0.0
+
+        // A plane may be hidden for one or two captures by a glow, graph redraw,
+        // animation edge, or overlay. Retain the last known detector confidence
+        // only while fresh OCR still identifies an active CASH OUT layout. An
+        // explicit result/WAITING state immediately disables this grace.
+        val nowWallMs = System.currentTimeMillis()
+        val textAgeMs = nowWallMs - textEvidence.observedAtMillis
+        val freshLiveUi = textEvidence.observedAtMillis > 0L &&
+            textAgeMs in 0L..AviatorRoundLayoutPolicy.MAX_RESULT_TEXT_AGE_MS &&
+            textEvidence.multiplierPresent &&
+            textEvidence.gameControlsPresent &&
+            textEvidence.cashOutPresent &&
+            !textEvidence.endConfirmed &&
+            !textEvidence.waitingForNextRoundPresent
+        val planeGraceState = if (planeDetectedThisFrame) {
+            planeDetectionGrace.onDetection(rawPlaneScore)
+        } else {
+            planeDetectionGrace.onMiss(
+                allowGrace = identityLatched && freshLiveUi
+            )
+        }
+        val planeGrace = planeGraceState.holding
+
+        val aircraftBehaviour = when {
+            planeDetectedThisFrame -> aircraftBehaviourTracker.observe(
                 x = bestX.toDouble() / w,
                 y = bestY.toDouble() / h,
                 width = bestWidthNorm,
                 height = bestHeightNorm,
                 aspect = bestAspect
-            )
-        } else {
-            aircraftBehaviourTracker.miss()
+            ).also { lastAircraftBehaviour = it }
+            planeGrace -> lastAircraftBehaviour
+            else -> aircraftBehaviourTracker.miss().also {
+                lastAircraftBehaviour = it
+            }
         }
-        if (!bestX.isNaN()) {
+
+        if (planeDetectedThisFrame) {
             lastPlaneX = bestX
             lastPlaneY = bestY
         } else {
@@ -202,11 +245,18 @@ class LiveScreenDetector {
             lastPlaneY = Float.NaN
         }
 
-        val central = centralAppearance(frame)
-        val planeScore = if (bestCount > 0) (bestCount / 16.0).coerceIn(0.08, 1.0) else 0.0
+        val planeScore = planeGraceState.score
         val brightScore = bright.toDouble() / max(1, total)
-        val sceneScore = (planeScore * 0.48 + central * 0.42 +
+        val rawSceneScore = (planeScore * 0.48 + central * 0.42 +
             brightScore.coerceIn(0.0, 1.0) * 0.10).coerceIn(0.0, 1.0)
+        val sceneScore = if (planeGrace) {
+            max(rawSceneScore, max(0.16, lastSceneScore * planeGraceState.retention))
+        } else rawSceneScore
+        if (planeDetectedThisFrame) {
+            lastSceneScore = sceneScore
+        } else if (!planeGrace) {
+            lastSceneScore = 0.0
+        }
 
         // A compact aircraft-like object, a verified multiplier display and
         // sustained aircraft movement must corroborate the central game scene.
@@ -226,8 +276,11 @@ class LiveScreenDetector {
         // Once the screen has been positively identified, tolerate an occasional
         // missed OCR frame; plane/scene tracking still has to remain live.
         val identityConfirmed = identityLatched
-        val candidate = bestCount in 2..maxComponentCount &&
-            bestAspect in 0.35..4.8 &&
+        val aircraftCandidate = planeDetectedThisFrame &&
+            bestCount in 2..maxComponentCount &&
+            bestAspect in 0.35..4.8
+        val briefOcclusionCandidate = planeGrace && freshLiveUi
+        val candidate = (aircraftCandidate || briefOcclusionCandidate) &&
             central >= 0.07 &&
             sceneScore >= 0.16 &&
             identityConfirmed

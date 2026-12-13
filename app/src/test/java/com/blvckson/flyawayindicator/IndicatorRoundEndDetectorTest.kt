@@ -583,8 +583,8 @@ class IndicatorRoundEndDetectorTest {
             planeX = 350f, planeY = 900f,
             frameWidth = 1_000, frameHeight = 2_000
         )
-        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L, waitingForNextRoundPresent = true))
-        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L, waitingForNextRoundPresent = true))
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
 
         assertFalse(
             detector.observeFrame(
@@ -625,8 +625,8 @@ class IndicatorRoundEndDetectorTest {
             planeX = 120f, planeY = 1_480f,
             frameWidth = 1_000, frameHeight = 2_000
         )
-        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L, waitingForNextRoundPresent = true))
-        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L, waitingForNextRoundPresent = true))
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
 
         assertFalse(
             detector.observeFrame(

@@ -61,6 +61,36 @@ class PreFlyTimingTest {
     }
 
     @Test
+    fun rollingBaselineGrowthDoesNotDisableShortRoundPaths() {
+        // After four opening samples, the same deque stores rolling samples.
+        // Its larger size must not switch off ultra-short or fast-short readiness.
+        assertTrue(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 650L,
+            baselineSampleCount = 5,
+            roundFrameCount = 7,
+            flightProgress = 0.009
+        ))
+        assertTrue(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 650L,
+            baselineSampleCount = 12,
+            roundFrameCount = 7,
+            flightProgress = 0.009
+        ))
+        assertTrue(PreFlyTiming.isFastShortPathReady(
+            isLongRound = false,
+            baselineSampleCount = 12,
+            roundFrameCount = 5,
+            flightProgress = 0.08
+        ))
+        assertFalse(PreFlyTiming.isFastShortPathReady(
+            isLongRound = true,
+            baselineSampleCount = 12,
+            roundFrameCount = 5,
+            flightProgress = 0.08
+        ))
+    }
+
+    @Test
     fun normalShortAndMediumPathBecomesReachableAfterOpeningCalibration() {
         assertTrue(PreFlyTiming.isNormalPathReady(
             isLongRound = false,

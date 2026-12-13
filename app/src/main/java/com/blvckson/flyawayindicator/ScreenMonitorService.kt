@@ -701,20 +701,6 @@ class ScreenMonitorService : Service() {
             val baselineSampleCount=indicatorBaseline.size
             val baselineReady=indicatorFrames>=3 && baselineSampleCount>=2
 
-            // Keep established smoothing for ordinary rounds. The ultra-short
-            // path has already passed round-age, opening-baseline, aircraft-progress
-            // and independent-corroboration gates, so respond faster to a sustained
-            // anomaly instead of averaging it over most of a 1.5-second flight.
-            val smoothingAlpha=if(useUltraShortThresholds){
-                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/55.0))
-                    .coerceIn(0.65,0.92)
-            }else{
-                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/120.0))
-                    .coerceIn(0.22,0.68)
-            }
-            indicatorPreScore=if(indicatorFrames==1) candidate
-                else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
-
             val scores=PreFlyTiming.signalScores(signals)
             lastIndicatorSignalReport=scores.diagnosticLine()
             // Measure actual aircraft travel from this round's first confirmed
@@ -758,6 +744,20 @@ class ScreenMonitorService : Service() {
                 (ultraShortPathReady || fastShortPathReady || normalPathReady || longPathReady)
             val useFastShortThresholds =
                 fastShortPathReady && !normalPathReady && !useUltraShortThresholds
+
+            // Keep established smoothing for ordinary rounds. Ultra-short eligibility
+            // is now known (including current-frame aircraft progress); after those
+            // gates, react faster to sustained corroborated evidence instead of
+            // averaging it over most of a 1.5-second flight.
+            val smoothingAlpha=if(useUltraShortThresholds){
+                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/55.0))
+                    .coerceIn(0.65,0.92)
+            }else{
+                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/120.0))
+                    .coerceIn(0.22,0.68)
+            }
+            indicatorPreScore=if(indicatorFrames==1) candidate
+                else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
 
             // The requested six checks are independent warning requirements:
             // visual trend, rise above the opening baseline, candidate score,

@@ -7,15 +7,15 @@ import org.junit.Test
 
 class IndicatorPhaseMachineTest {
     @Test
-    fun strongAviatorSceneCanConfirmGreenOnSecondFrame() {
+    fun strongSceneAndPlaneCanConfirmOnSecondFrameAtTheCentralCandidateFloor() {
         assertTrue(LiveStartPolicy.isConfirmed(
             stableHits = 2, missHits = 0, confidence = 0.40,
-            centralScore = 0.12, sceneScore = 0.21, planeScore = 0.15
+            centralScore = 0.08, sceneScore = 0.21, planeScore = 0.15
         ))
     }
 
     @Test
-    fun weakTwoFrameCandidateMustWaitForThirdConfirmation() {
+    fun weakSceneMustWaitForThirdConfirmation() {
         assertFalse(LiveStartPolicy.isConfirmed(
             stableHits = 2, missHits = 0, confidence = 0.40,
             centralScore = 0.08, sceneScore = 0.17, planeScore = 0.10

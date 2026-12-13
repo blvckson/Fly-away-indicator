@@ -25,6 +25,7 @@ import android.widget.TextView
 import android.widget.VideoView
 import java.util.ArrayDeque
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Debug-only real-recording replay harness.
@@ -49,6 +50,35 @@ class AviatorVideoReplayActivity : Activity() {
         val redMs: Long?,
         val extraReds: Int
     )
+    private data class VisualSample(
+        val videoMs: Long,
+        val roundElapsedMs: Long,
+        val phase: String,
+        val visualLive: Boolean,
+        val planePresent: Boolean,
+        val planeX: Double,
+        val planeY: Double,
+        val aircraftBehaviour: Double,
+        val movement: Double,
+        val trend: Double,
+        val central: Double,
+        val multiplierAppearance: Double,
+        val graphRedCoverage: Double,
+        val graphRedExtent: Double,
+        val graphRedVerticalCenter: Double,
+        val blueGlowCoverage: Double,
+        val purpleGlowCoverage: Double,
+        val brightCoverage: Double,
+        val meanLuminance: Double,
+        val luminanceSpread: Double,
+        val edgeActivity: Double,
+        val redCoverageDelta: Double,
+        val redExtentDelta: Double,
+        val glowCoverageDelta: Double,
+        val luminanceDelta: Double,
+        val edgeActivityDelta: Double,
+        val uiVisualState: String
+    )
 
     private lateinit var video: VideoView
     private lateinit var controls: LinearLayout
@@ -59,6 +89,8 @@ class AviatorVideoReplayActivity : Activity() {
     private val playbackAnchors = ArrayDeque<PlaybackAnchor>()
     private val redPositions = mutableListOf<Long>()
     private val endPositions = mutableListOf<Long>()
+    private val visualSamples = mutableListOf<VisualSample>()
+    private var lastVisualVideoMs = Long.MIN_VALUE
     private var videoReady = false
     private var videoStarted = false
     private var redLatched = false
@@ -89,6 +121,55 @@ class AviatorVideoReplayActivity : Activity() {
                 redLatched = true
             } else {
                 redLatched = false
+            }
+        }
+    }
+
+    private val debugFrameReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!videoStarted || !videoReady || !video.isPlaying) return
+            val source = intent ?: return
+            val capturedAt = source.getLongExtra("debugFrameElapsedMs", 0L)
+            if (capturedAt <= 0L) return
+            val videoPosition = positionAtElapsed(capturedAt)
+            if (videoPosition < 0L) return
+            if (lastVisualVideoMs != Long.MIN_VALUE &&
+                abs(videoPosition - lastVisualVideoMs) < 150L
+            ) return
+            lastVisualVideoMs = videoPosition
+            visualSamples.add(
+                VisualSample(
+                    videoMs = videoPosition,
+                    roundElapsedMs = source.getLongExtra("roundElapsedMs", 0L),
+                    phase = source.getStringExtra("phase").orEmpty(),
+                    visualLive = source.getBooleanExtra("visualLive", false),
+                    planePresent = source.getBooleanExtra("planePresent", false),
+                    planeX = source.getFloatExtra("planeX", Float.NaN).toDouble(),
+                    planeY = source.getFloatExtra("planeY", Float.NaN).toDouble(),
+                    aircraftBehaviour = source.getDoubleExtra("aircraftBehaviour", 0.0),
+                    movement = source.getDoubleExtra("movement", 0.0),
+                    trend = source.getDoubleExtra("trend", 0.0),
+                    central = source.getDoubleExtra("central", 0.0),
+                    multiplierAppearance = source.getDoubleExtra("multiplierSignal", 0.0),
+                    graphRedCoverage = source.getDoubleExtra("graphRedCoverage", 0.0),
+                    graphRedExtent = source.getDoubleExtra("graphRedExtent", 0.0),
+                    graphRedVerticalCenter = source.getDoubleExtra("graphRedVerticalCenter", 0.0),
+                    blueGlowCoverage = source.getDoubleExtra("blueGlowCoverage", 0.0),
+                    purpleGlowCoverage = source.getDoubleExtra("purpleGlowCoverage", 0.0),
+                    brightCoverage = source.getDoubleExtra("brightCoverage", 0.0),
+                    meanLuminance = source.getDoubleExtra("meanLuminance", 0.0),
+                    luminanceSpread = source.getDoubleExtra("luminanceSpread", 0.0),
+                    edgeActivity = source.getDoubleExtra("edgeActivity", 0.0),
+                    redCoverageDelta = source.getDoubleExtra("redCoverageDelta", 0.0),
+                    redExtentDelta = source.getDoubleExtra("redExtentDelta", 0.0),
+                    glowCoverageDelta = source.getDoubleExtra("glowCoverageDelta", 0.0),
+                    luminanceDelta = source.getDoubleExtra("luminanceDelta", 0.0),
+                    edgeActivityDelta = source.getDoubleExtra("edgeActivityDelta", 0.0),
+                    uiVisualState = source.getStringExtra("uiVisualState").orEmpty()
+                )
+            )
+            if (visualSamples.size % 20 == 0) {
+                updateSummary("Captured ${visualSamples.size} visual samples.")
             }
         }
     }
@@ -354,15 +435,15 @@ class AviatorVideoReplayActivity : Activity() {
         val medianLead = if (leads.isEmpty()) null else leads.sorted()[leads.size / 2]
         summaryText.text = String.format(
             Locale.US,
-            "Ends marked: %d · RED before end: %d · missed: %d · extra RED: %d%s",
-            results.size, covered, missed, extras,
+            "Ends marked: %d · RED before end: %d · missed: %d · extra RED: %d · visual samples: %d%s",
+            results.size, covered, missed, extras, visualSamples.size,
             medianLead?.let { " · median lead: ${it}ms" } ?: ""
         )
     }
 
     private fun exportReport() {
-        if (endPositions.isEmpty() && redPositions.isEmpty()) {
-            statusText.text = "No RED events or fly-away marks to export yet."
+        if (endPositions.isEmpty() && redPositions.isEmpty() && visualSamples.isEmpty()) {
+            statusText.text = "No RED events, fly-away marks or visual samples to export yet."
             showControls()
             return
         }
@@ -395,11 +476,48 @@ class AviatorVideoReplayActivity : Activity() {
         endPositions.sorted().forEachIndexed { index, value ->
             out.append(index + 1).append(",FLYAWAY,").append(value).append('\n')
         }
+        out.append("\nvisual_sample,recording,video_ms,round_elapsed_ms,phase,visual_live," +
+            "plane_present,plane_x_norm,plane_y_norm,aircraft_behaviour,movement,trend,central," +
+            "multiplier_appearance,graph_red_coverage,graph_red_extent,graph_red_vertical_center," +
+            "blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
+            "luminance_spread,edge_activity,red_coverage_delta,red_extent_delta," +
+            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\n")
+        visualSamples.sortedBy { it.videoMs }.forEach { sample ->
+            out.append("SAMPLE,").append(csv(recordingName)).append(',')
+                .append(sample.videoMs).append(',').append(sample.roundElapsedMs).append(',')
+                .append(csv(sample.phase)).append(',').append(sample.visualLive).append(',')
+                .append(sample.planePresent).append(',')
+                .append(if (sample.planeX.isFinite()) decimal(sample.planeX) else "").append(',')
+                .append(if (sample.planeY.isFinite()) decimal(sample.planeY) else "").append(',')
+                .append(decimal(sample.aircraftBehaviour)).append(',')
+                .append(decimal(sample.movement)).append(',')
+                .append(decimal(sample.trend)).append(',')
+                .append(decimal(sample.central)).append(',')
+                .append(decimal(sample.multiplierAppearance)).append(',')
+                .append(decimal(sample.graphRedCoverage)).append(',')
+                .append(decimal(sample.graphRedExtent)).append(',')
+                .append(decimal(sample.graphRedVerticalCenter)).append(',')
+                .append(decimal(sample.blueGlowCoverage)).append(',')
+                .append(decimal(sample.purpleGlowCoverage)).append(',')
+                .append(decimal(sample.brightCoverage)).append(',')
+                .append(decimal(sample.meanLuminance)).append(',')
+                .append(decimal(sample.luminanceSpread)).append(',')
+                .append(decimal(sample.edgeActivity)).append(',')
+                .append(decimal(sample.redCoverageDelta)).append(',')
+                .append(decimal(sample.redExtentDelta)).append(',')
+                .append(decimal(sample.glowCoverageDelta)).append(',')
+                .append(decimal(sample.luminanceDelta)).append(',')
+                .append(decimal(sample.edgeActivityDelta)).append(',')
+                .append(csv(sample.uiVisualState)).append('\n')
+        }
         return out.toString()
     }
 
     private fun csv(value: String): String =
         "\"" + value.replace("\"", "\"\"") + "\""
+
+    private fun decimal(value: Double): String =
+        String.format(Locale.US, "%.5f", value)
 
     private fun showControls() {
         controls.visibility = View.VISIBLE
@@ -455,6 +573,7 @@ class AviatorVideoReplayActivity : Activity() {
         super.onResume()
         if (!registered) {
             registerReceiver(statusReceiver, IntentFilter(ScreenMonitorService.ACTION_STATUS))
+            registerReceiver(debugFrameReceiver, IntentFilter(ScreenMonitorService.ACTION_DEBUG_FRAME))
             registered = true
         }
         hideIndicatorOverlayForCleanReplay()
@@ -463,6 +582,7 @@ class AviatorVideoReplayActivity : Activity() {
     override fun onPause() {
         if (registered) {
             try { unregisterReceiver(statusReceiver) } catch (_: Exception) {}
+            try { unregisterReceiver(debugFrameReceiver) } catch (_: Exception) {}
             registered = false
         }
         super.onPause()
@@ -492,6 +612,8 @@ class AviatorVideoReplayActivity : Activity() {
                 redLatched = false
                 redPositions.clear()
                 endPositions.clear()
+                visualSamples.clear()
+                lastVisualVideoMs = Long.MIN_VALUE
                 playbackAnchors.clear()
                 updateSummary(null)
                 statusText.text = "Loading $recordingName…"
@@ -502,7 +624,7 @@ class AviatorVideoReplayActivity : Activity() {
                     contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
                         it.write(pendingCsv)
                     }
-                    statusText.text = "Timing report exported."
+                    statusText.text = "Timing and visual-observation report exported."
                 } catch (failure: Exception) {
                     statusText.text = "Could not export report: ${failure.javaClass.simpleName}"
                 }

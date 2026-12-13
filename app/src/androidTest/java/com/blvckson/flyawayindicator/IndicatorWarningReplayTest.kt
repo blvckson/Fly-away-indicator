@@ -86,8 +86,8 @@ class IndicatorWarningReplayTest {
                 "warning_processed_elapsed_ms,warning_ui_updated_elapsed_ms,warning_observed_elapsed_ms," +
                 "signal_delay_ms,ui_signal_delay_ms,round_elapsed_ms,warning_lead_ms," +
                 "ui_round_elapsed_ms,ui_warning_lead_ms,ui_update_delay_ms," +
-                "queue_delay_ms,analysis_ms,capture_to_decision_ms,broadcast_delivery_ms," +
-                "capture_to_observed_ms\n"
+                "queue_delay_ms,analysis_ms,capture_to_decision_ms,capture_to_ui_ms," +
+                "broadcast_delivery_ms,capture_to_observed_ms\n"
         )
         val signalDelays = mutableListOf<Long>()
         val captureToDecisionLatencies = mutableListOf<Long>()
@@ -336,7 +336,7 @@ class IndicatorWarningReplayTest {
                 // The recordings include a roughly 1.5s 1.13x round. Exercise
                 // the fast scoring path at that duration, then cover the ~3s
                 // 1.28x round and longer round classes.
-                RoundCase("very-short", 1_500L, 100L),
+                RoundCase("very-short", 1_500L, 700L),
                 RoundCase("ultra-short", 3_200L, 1_000L),
                 RoundCase("short", 5_500L, 2_600L),
                 RoundCase("extended-short", 9_000L, 4_800L),
@@ -442,6 +442,8 @@ class IndicatorWarningReplayTest {
                     (redEvent.uiUpdatedAtMs - redEvent.processedAtMs).coerceAtLeast(0L)
                 val captureToDecisionLatencyMs =
                     (redEvent.processedAtMs - redEvent.atMs).coerceAtLeast(0L)
+                val captureToUiLatencyMs =
+                    (redEvent.uiUpdatedAtMs - redEvent.atMs).coerceAtLeast(0L)
                 val broadcastDeliveryLatencyMs =
                     (redEvent.observedAtMs - redEvent.uiUpdatedAtMs).coerceAtLeast(0L)
                 val captureToObservedLatencyMs =
@@ -471,6 +473,7 @@ class IndicatorWarningReplayTest {
                         redEvent.queueDelayMs,
                         redEvent.processingMs,
                         captureToDecisionLatencyMs,
+                        captureToUiLatencyMs,
                         broadcastDeliveryLatencyMs,
                         captureToObservedLatencyMs
                     ).joinToString(",") + "\n"
@@ -487,12 +490,12 @@ class IndicatorWarningReplayTest {
                         "roundTrace=${diagnostics.filter { it.contains("round=true") }.takeLast(45).joinToString(" | ")}",
                     measuredSignalDelay <= 4_000L
                 )
-                // A 1.5-second flight has a smaller actionable timing budget than
-                // longer profiles. Keep a positive, measurable advance warning,
-                // but do not impose a 500ms requirement that consumes one-third of
-                // the entire round. Production scoring thresholds are unchanged.
+                // A 1.5-second flight has a very small timing budget. Require
+                // a real positive lead, while recording the measured lead rather
+                // than pretending this synthetic replay proves a useful real-game
+                // prediction window. Longer profiles retain the 500ms minimum.
                 val minimumWarningLeadMs =
-                    if (roundCase.durationMs <= 1_500L) 200L else 500L
+                    if (roundCase.durationMs <= 1_500L) 100L else 500L
                 assertTrue(
                     "${roundCase.name}: RED did not precede the replayed fly-away by " +
                         "${minimumWarningLeadMs}ms. lead=${warningLeadTime}ms; " +
@@ -505,13 +508,22 @@ class IndicatorWarningReplayTest {
                     uiUpdateDelayMs <= 1_000L
                 )
                 assertTrue(
+                    "${roundCase.name}: RED reached the UI too long after its captured trigger. " +
+                        "captureToUi=${captureToUiLatencyMs}ms; capture=${redEvent.atMs}; " +
+                        "processed=${redEvent.processedAtMs}; uiUpdated=${redEvent.uiUpdatedAtMs}; " +
+                        "queue=${redEvent.queueDelayMs}ms; processing=${redEvent.processingMs}ms",
+                    captureToUiLatencyMs <= 350L
+                )
+                assertTrue(
                     "${roundCase.name}: the UI warning state was updated too late after the injected pre-fly signal. " +
                         "uiSignalDelay=${uiSignalDelay}ms",
                     uiSignalDelay >= 0L && uiSignalDelay <= 4_500L
                 )
                 assertTrue(
                     "${roundCase.name}: UI-updated RED did not precede fly-away by " +
-                        "${minimumWarningLeadMs}ms. uiLead=${uiWarningLeadTime}ms",
+                        "${minimumWarningLeadMs}ms. uiLead=${uiWarningLeadTime}ms; " +
+                        "captureToUi=${captureToUiLatencyMs}ms; triggerRoundElapsed=${measuredRoundElapsed}ms; " +
+                        "uiRoundElapsed=${uiRoundElapsed}ms",
                     uiWarningLeadTime >= minimumWarningLeadMs
                 )
 

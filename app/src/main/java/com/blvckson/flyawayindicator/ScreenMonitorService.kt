@@ -57,6 +57,10 @@ class ScreenMonitorService : Service() {
     private val detector=LiveScreenDetector()
     private val textVerifier=AviatorTextVerifier()
     private val multiplierBehaviourTracker=MultiplierBehaviourTracker()
+    // Cached OCR geometry is sampled from live frames between OCR callbacks, so a fast visual change is not delayed by the OCR cadence.
+    private var lastMultiplierAppearanceSampleElapsedMs=0L
+    private val multiplierProgressTracker=AviatorMultiplierProgressTracker()
+    private val sceneAppearanceTracker=AviatorSceneAppearanceTracker()
     private val indicatorPhaseMachine=IndicatorPhaseMachine()
     private val indicatorRoundEndDetector=IndicatorRoundEndDetector()
     private val indicatorReacquisitionGate=IndicatorReacquisitionGate(requiredStableFrames=2)
@@ -74,9 +78,10 @@ class ScreenMonitorService : Service() {
     private lateinit var frameQueue:LatestFrameQueue<CapturedFrame>
     private lateinit var main:Handler
     private var overlay:TextView?=null
-    private var preview:ImageView?=null
+    @Volatile private var preview:ImageView?=null
     private var overlayContainer:LinearLayout?=null
     private var previewBitmap:Bitmap?=null
+    @Volatile private var previewVisible=false
     private var lastPreviewUpdate=0L
     private var previewWidth=220
     private var previewHeight=390
@@ -136,6 +141,8 @@ class ScreenMonitorService : Service() {
     private var indicatorStartPlaneY=Float.NaN
     private var indicatorFlightProgress=0.0
     private var lastIndicatorSignalReport="Signal indices /100 — awaiting first live-round sample."
+    private var lastVisualObservationReport="Visual observations: waiting for first live-round frame."
+    private var lastVisualObservationAtMs=0L
     private var latchedRedSignalReport=""
     // Debug-build-only telemetry for round replay and capture-pipeline health.
     private var lastDebugFrameBroadcastAtMs=0L
@@ -156,7 +163,10 @@ class ScreenMonitorService : Service() {
         override fun onReceive(context:android.content.Context?,intent:Intent?){
             if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0) return
             when (intent?.action) {
-                ACTION_DEBUG_HIDE_PREVIEW -> main.post { preview?.visibility=android.view.View.GONE }
+                ACTION_DEBUG_HIDE_PREVIEW -> main.post {
+                    previewVisible=false
+                    preview?.visibility=android.view.View.GONE
+                }
                 ACTION_DEBUG_HIDE_OVERLAY -> main.post { hideDebugOverlay() }
             }
         }
@@ -250,6 +260,7 @@ class ScreenMonitorService : Service() {
         if (panel != null) {
             try { wm?.removeView(panel) } catch (_: Throwable) {}
         }
+        previewVisible = false
         overlayContainer = null
         overlay = null
         preview = null
@@ -322,12 +333,38 @@ class ScreenMonitorService : Service() {
     ){
         textVerifier.inspect(frame)
         val textEvidence=textVerifier.evidence()
-        val multiplierAppearance=if(multiplierBehaviourTracker.needsSample(textEvidence.observedAtMillis)) {
-            MultiplierAppearanceSampler.sample(frame,textEvidence.multiplierBounds)
-        } else null
-        var multiplierBehaviour=multiplierBehaviourTracker.observe(
-            multiplierAppearance,textEvidence.observedAtMillis
+        var multiplierProgress=multiplierProgressTracker.observe(
+            textEvidence.multiplierValue,textEvidence.observedAtMillis
         )
+        // OCR locates the multiplier box, but OCR itself can take hundreds of
+        // milliseconds on Android 8.1. Re-sample that cached, fresh geometry from
+        // the captured frame at a bounded cadence so appearance changes are scored
+        // on the frame where they occur, not on the next OCR callback.
+        val multiplierTextAgeMs=System.currentTimeMillis()-textEvidence.observedAtMillis
+        val multiplierBoundsFresh=textEvidence.multiplierPresent &&
+            textEvidence.multiplierBounds?.isValid()==true &&
+            textEvidence.observedAtMillis>0L &&
+            // Keep the last valid multiplier box through brief OCR stalls on
+            // very short rounds; the screen/round gates below still reject result UI.
+            multiplierTextAgeMs in 0L..10_000L &&
+            !textEvidence.endConfirmed &&
+            !textEvidence.waitingForNextRoundPresent &&
+            !textEvidence.winBannerPresent
+        val multiplierSampleDue=multiplierBoundsFresh &&
+            (lastMultiplierAppearanceSampleElapsedMs==0L ||
+                capturedAtElapsedMs-lastMultiplierAppearanceSampleElapsedMs>=100L)
+        var multiplierBehaviour=when {
+            !multiplierBoundsFresh -> {
+                lastMultiplierAppearanceSampleElapsedMs=0L
+                multiplierBehaviourTracker.clearCurrentSignal()
+            }
+            multiplierSampleDue -> {
+                lastMultiplierAppearanceSampleElapsedMs=capturedAtElapsedMs
+                val appearance=MultiplierAppearanceSampler.sample(frame,textEvidence.multiplierBounds)
+                multiplierBehaviourTracker.observe(appearance,capturedAtElapsedMs)
+            }
+            else -> multiplierBehaviourTracker.currentState()
+        }
         val state=detector.inspect(
             frame,textEvidence,multiplierBehaviour.samples,multiplierBehaviour.stabilityScore
         )
@@ -354,6 +391,10 @@ class ScreenMonitorService : Service() {
             state.sceneScore >= 0.16 &&
             state.planeScore >= 0.08 &&
             state.multiplierVisualScore >= 0.07
+        // Only sample the extra scene descriptors while a verified flight is
+        // live (or its active round is resolving); avoid idle-screen CPU cost.
+        var sceneAppearance=if(visualLive || indicatorPhaseMachine.isRoundActive)
+            sceneAppearanceTracker.observe(frame) else AviatorSceneAppearance()
 
         // The aircraft/game detector already confirms consecutive live frames.
         // Use one phase controller so no second counter or OCR cooldown delays
@@ -420,6 +461,7 @@ class ScreenMonitorService : Service() {
             lastPlaneY=Float.NaN
             detector.resetTracking()
             multiplierBehaviourTracker.reset()
+            lastMultiplierAppearanceSampleElapsedMs=0L
         }
 
         if(roundStarted){
@@ -451,6 +493,7 @@ class ScreenMonitorService : Service() {
             indicatorBaseline.clear()
             indicatorChanges.clear()
             multiplierBehaviour=multiplierBehaviourTracker.startRoundBaseline()
+            lastMultiplierAppearanceSampleElapsedMs=0L
             recentChanges.clear()
             lastMove=0.0
             lastPlaneX=Float.NaN
@@ -509,8 +552,42 @@ class ScreenMonitorService : Service() {
                 multiplierBehaviourTracker.reset()
             }
         }
+        // Re-anchor descriptive scene deltas at a confirmed round/session
+        // boundary so lobby/result artwork is not mixed into a live-round trend.
+        if(screenSessionEnded || roundStarted || roundEnded){
+            sceneAppearanceTracker.reset()
+            sceneAppearance=sceneAppearanceTracker.observe(frame)
+            multiplierProgressTracker.reset()
+            multiplierProgress=multiplierProgressTracker.observe(
+                textEvidence.multiplierValue,textEvidence.observedAtMillis
+            )
+            lastVisualObservationAtMs=0L
+        }
         val roundElapsedMs=if(indicatorRoundStartedAtMs>0L)
             (phaseNowMs-indicatorRoundStartedAtMs).coerceAtLeast(0L) else 0L
+
+        if(lastVisualObservationAtMs==0L || phaseNowMs-lastVisualObservationAtMs>=650L){
+            lastVisualObservationAtMs=phaseNowMs
+            val planeSummary=if(planePresent){
+                "plane@${(state.planeX/w.coerceAtLeast(1)*100f).toInt()}%," +
+                    "${(state.planeY/h.coerceAtLeast(1)*100f).toInt()}%"
+            }else "plane=not-seen"
+            lastVisualObservationReport=sceneAppearance.diagnosticLine() +
+                " | ${textEvidence.visualUiLine()} | $planeSummary" +
+                " continuity=${(state.aircraftBehaviourScore*100).toInt()}%" +
+                " movement=${(state.movementScore*100).toInt()}%" +
+                " multiplier-styleΔ=${(multiplierBehaviour.changeScore*100).toInt()}% | " +
+                multiplierProgress.diagnosticLine()
+            val refreshSequence=statusUiSequence.get()
+            main.post {
+                if(statusUiSequence.get()==refreshSequence && overlayExpanded){
+                    overlay?.text=buildOverlayText(lastPublishedStatus.ifBlank {
+                        "ROUND VISUAL MONITORING"
+                    },lastPublishedPre)
+                    overlay?.textSize=overlayTextSize
+                }
+            }
+        }
 
         val skipForReacquisition=indicatorReacquisitionGate.shouldSkipScoring(
             roundActive=indicatorPhaseMachine.isRoundActive,
@@ -809,7 +886,20 @@ class ScreenMonitorService : Service() {
                     indicatorRedProcessingMs=(
                         indicatorRedProcessedAtElapsedMs-lastFrameProcessingStartedAtElapsedMs
                     ).coerceAtLeast(0L)
-                    latchedRedSignalReport=lastIndicatorSignalReport
+                    latchedRedSignalReport=lastIndicatorSignalReport +
+                        " | " + lastVisualObservationReport
+                    // Queue RED immediately at the decision point, before debug
+                    // telemetry or optional capture-side work can compete for the
+                    // main looper. The bottom-of-frame publish remains deduplicated.
+                    publish(
+                        status="PRE-FLY-AWAY DETECTED",
+                        pre=true,
+                        statement="Pre-fly-away visual/behavioural transition detected. Red indicator ON. $latchedRedSignalReport",
+                        eventElapsedMs=indicatorRedCapturedAtElapsedMs,
+                        eventProcessedAtElapsedMs=indicatorRedProcessedAtElapsedMs,
+                        eventQueueDelayMs=indicatorRedQueueDelayMs,
+                        eventProcessingMs=indicatorRedProcessingMs
+                    )
                     // Vibrate only for the single permitted GREEN -> RED transition.
                     vibrateForPreFlyAway()
                 }
@@ -900,6 +990,9 @@ class ScreenMonitorService : Service() {
                     .putExtra("roundStartGeneration",indicatorPhaseMachine.roundStartGeneration)
                     .putExtra("roundEndGeneration",indicatorPhaseMachine.roundEndGeneration)
                     .putExtra("roundElapsedMs",roundElapsedMs)
+                    .putExtra("debugFrameElapsedMs",phaseNowMs)
+                    .putExtra("planeXNorm",if(planePresent) state.planeX/w.toFloat() else Float.NaN)
+                    .putExtra("planeYNorm",if(planePresent) state.planeY/h.toFloat() else Float.NaN)
                     .putExtra("indicatorFrames",indicatorFrames)
                     .putExtra("baselineSamples",indicatorBaseline.size)
                     .putExtra("flightProgress",indicatorFlightProgress)
@@ -908,6 +1001,27 @@ class ScreenMonitorService : Service() {
                     .putExtra("aircraftSignal",debugAircraft)
                     .putExtra("movementSignal",debugMovement)
                     .putExtra("multiplierSignal",debugMultiplier)
+                    .putExtra("multiplierValue",multiplierProgress.value ?: Double.NaN)
+                    .putExtra("multiplierDelta",multiplierProgress.delta)
+                    .putExtra("multiplierGrowthPerSecond",multiplierProgress.growthPerSecond)
+                    .putExtra("multiplierGrowthAcceleration",multiplierProgress.growthAccelerationPerSecondSquared)
+                    .putExtra("multiplierProgressSamples",multiplierProgress.samples)
+                    .putExtra("multiplierReanchored",multiplierProgress.reanchored)
+                    .putExtra("graphRedCoverage",sceneAppearance.graphRedCoverage)
+                    .putExtra("graphRedExtent",sceneAppearance.graphRedRightExtent)
+                    .putExtra("graphRedVerticalCenter",sceneAppearance.graphRedVerticalCenter)
+                    .putExtra("blueGlowCoverage",sceneAppearance.blueGlowCoverage)
+                    .putExtra("purpleGlowCoverage",sceneAppearance.purpleGlowCoverage)
+                    .putExtra("brightCoverage",sceneAppearance.brightCoverage)
+                    .putExtra("meanLuminance",sceneAppearance.meanLuminance)
+                    .putExtra("luminanceSpread",sceneAppearance.luminanceSpread)
+                    .putExtra("edgeActivity",sceneAppearance.edgeActivity)
+                    .putExtra("redCoverageDelta",sceneAppearance.redCoverageDelta)
+                    .putExtra("redExtentDelta",sceneAppearance.redExtentDelta)
+                    .putExtra("glowCoverageDelta",sceneAppearance.glowCoverageDelta)
+                    .putExtra("luminanceDelta",sceneAppearance.luminanceDelta)
+                    .putExtra("edgeActivityDelta",sceneAppearance.edgeActivityDelta)
+                    .putExtra("uiVisualState",textEvidence.visualUiLine())
                     .putExtra("candidate",debugCandidate)
                     .putExtra("baselineScore",indicatorBaselineScore)
                     .putExtra("independentSignals",debugIndependentSignals)
@@ -1159,16 +1273,23 @@ class ScreenMonitorService : Service() {
         val recordingLine=if(recording) "Recorder: ON · Round $round · Frames $roundFrames" else "Recorder: OFF"
         val multiplier=if(endingMultiplier.isBlank()) "Final multiplier: reading / not confirmed" else "Final multiplier: $endingMultiplier"
         val analysis=if(status.contains("ANALYSIS PENDING")) "Analysis: queued" else if(status.contains("analysis complete",true) || status.contains("SAVED",true)) "Analysis: processing / saved" else "Analysis: waiting for round end"
-        return "$marker$status\n$recordingLine\n$multiplier\n$analysis\n— Recent activity (oldest → newest) —\n$current\nDrag to move · tap to collapse · pinch to resize"
+        return "$marker$status\n$recordingLine\n$multiplier\n$analysis\n— Live visual observations (descriptive, not prediction) —\n$lastVisualObservationReport\n— Recent activity (oldest → newest) —\n$current\nDrag to move · tap to collapse · pinch to resize"
     }
 
     private fun updateLivePreview(frame:Bitmap){
+        // The preview is optional. Do not resize captured frames while the overlay
+        // is hidden or its image panel is collapsed; this work competes with the
+        // live detector and queues avoidable main-thread UI tasks.
+        if(!previewVisible || preview==null)return
         val now=System.currentTimeMillis()
-        // Refresh the optional live preview less often to reduce UI/bitmap overhead.
-        if(now-lastPreviewUpdate<300L)return
+        if(now-lastPreviewUpdate<500L)return
         lastPreviewUpdate=now
         val copy=try{Bitmap.createScaledBitmap(frame,previewWidth,previewHeight,true)}catch(_:Throwable){return}
         main.post{
+            if(!previewVisible || preview==null){
+                copy.recycle()
+                return@post
+            }
             val old=previewBitmap
             previewBitmap=copy
             preview?.setImageBitmap(copy)
@@ -1219,6 +1340,7 @@ class ScreenMonitorService : Service() {
         lp.y=overlayPrefs.getInt("y",80).coerceAtLeast(0)
         close.setOnClickListener{
             try { wm?.removeView(panel) } catch (_:Throwable) {}
+            previewVisible=false
             overlayContainer=null
             overlay=null
             preview=null
@@ -1267,6 +1389,7 @@ class ScreenMonitorService : Service() {
                 if(!touchMoved){
                     val visible=image.visibility==android.view.View.VISIBLE
                     image.visibility=if(visible) android.view.View.GONE else android.view.View.VISIBLE
+                    previewVisible=!visible
                     label.text=buildOverlayText(if(recording) "RECORDING ROUND $round" else "WAITING FOR GAME SCREEN",indicatorPreDetected)
                     if(!visible) label.text=label.text.toString()+"\nLive preview: actual captured screen"
                 }
@@ -1280,6 +1403,7 @@ class ScreenMonitorService : Service() {
         overlayContainer=panel
         overlay=label
         preview=image
+        previewVisible=true
         previewWidth=overlayPrefs.getInt("preview_width",previewWidth).coerceIn(120,420)
         previewHeight=overlayPrefs.getInt("preview_height",previewHeight).coerceIn(180,760)
         image.layoutParams=LinearLayout.LayoutParams(previewWidth,previewHeight)
@@ -1334,6 +1458,7 @@ class ScreenMonitorService : Service() {
             redReader.close()
             textVerifier.close()
         }
+        previewVisible=false
         overlayContainer?.let{wm?.removeView(it)};overlayContainer=null;overlay=null;preview=null
         previewBitmap?.recycle();previewBitmap=null
         thread.quitSafely()

@@ -45,6 +45,22 @@ class PreFlyTimingTest {
     }
 
     @Test
+    fun ultraShortPathCanEvaluateAfterFourLiveSamplesButNotThree() {
+        assertTrue(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 550L,
+            baselineSampleCount = 4,
+            roundFrameCount = 4,
+            flightProgress = 0.12
+        ))
+        assertFalse(PreFlyTiming.isUltraShortPathReady(
+            roundElapsedMs = 550L,
+            baselineSampleCount = 4,
+            roundFrameCount = 3,
+            flightProgress = 0.12
+        ))
+    }
+
+    @Test
     fun normalShortAndMediumPathBecomesReachableAfterOpeningCalibration() {
         assertTrue(PreFlyTiming.isNormalPathReady(
             isLongRound = false,

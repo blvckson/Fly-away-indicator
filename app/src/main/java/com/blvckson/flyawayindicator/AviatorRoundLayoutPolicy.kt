@@ -1,9 +1,14 @@
 package com.blvckson.flyawayindicator
 
 /**
- * Separates a fresh result-screen layout from a live flight. A missing OCR
- * sample is not treated as a result: BET-ready controls must be paired with a
- * visible multiplier and a fresh timestamp, while CASH OUT indicates live play.
+ * Separates a fresh result-screen layout from a live flight.
+ *
+ * BET and AUTO controls can remain visible during an active flight, and OCR can
+ * briefly miss CASH OUT. Therefore the absence of CASH OUT alone is not terminal
+ * evidence. Require an explicit WAITING marker with the fresh result controls,
+ * unless FLEW AWAY itself was positively recognised. The separate round-end
+ * detector still confirms marker-less results using sustained aircraft absence
+ * plus distinct fresh BET-ready OCR samples.
  */
 internal object AviatorRoundLayoutPolicy {
     const val MAX_RESULT_TEXT_AGE_MS = 1_200L
@@ -19,7 +24,8 @@ internal object AviatorRoundLayoutPolicy {
             nowWallMs - evidence.observedAtMillis > maximumAgeMs
         ) return false
 
-        return evidence.multiplierPresent &&
+        return evidence.waitingForNextRoundPresent &&
+            evidence.multiplierPresent &&
             evidence.gameControlsPresent &&
             evidence.betButtonPresent &&
             !evidence.cashOutPresent

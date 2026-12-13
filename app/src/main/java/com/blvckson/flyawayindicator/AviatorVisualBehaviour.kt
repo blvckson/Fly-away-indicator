@@ -21,7 +21,7 @@ internal data class MultiplierTextBounds(
         right <= 1.0 && bottom <= 1.0 && right > left && bottom > top
 }
 
-/** This contains only display identity/geometry, never the numeric multiplier value. */
+/** OCR identity/UI evidence; multiplierValue is descriptive replay telemetry only. */
 internal data class AviatorTextEvidence(
     val verified: Boolean = false,
     val multiplierPresent: Boolean = false,
@@ -31,7 +31,16 @@ internal data class AviatorTextEvidence(
     val betButtonPresent: Boolean = false,
     val cashOutPresent: Boolean = false,
     val multiplierBounds: MultiplierTextBounds? = null,
-    val observedAtMillis: Long = 0L
+    val observedAtMillis: Long = 0L,
+    val waitingForNextRoundPresent: Boolean = false,
+    val cancelPresent: Boolean = false,
+    val autoControlPresent: Boolean = false,
+    val winBannerPresent: Boolean = false,
+    val historyPanelPresent: Boolean = false,
+    val brandMarkPresent: Boolean = false,
+    // OCR's displayed value is retained for descriptive replay telemetry only.
+    // It is never passed to the RED-warning scorer.
+    val multiplierValue: Double? = null
 )
 
 internal data class MultiplierAppearance(
@@ -168,6 +177,14 @@ internal class MultiplierBehaviourTracker {
 
     fun needsSample(observedAtMillis: Long): Boolean =
         observedAtMillis > 0L && observedAtMillis != lastObservedAt
+
+    fun currentState(): MultiplierBehaviourState = lastState
+
+    /** Drop stale evidence without discarding the established appearance baseline. */
+    fun clearCurrentSignal(): MultiplierBehaviourState {
+        lastState = lastState.copy(present = false, changeScore = 0.0)
+        return lastState
+    }
 
     fun observe(appearance: MultiplierAppearance?, observedAtMillis: Long): MultiplierBehaviourState {
         if (observedAtMillis <= 0L || observedAtMillis == lastObservedAt) return lastState

@@ -44,7 +44,10 @@ internal object PreFlyTiming {
         flightProgress: Double
     ): Boolean =
         roundElapsedMs in 350L..ULTRA_SHORT_WINDOW_MS &&
-            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
+            // The same deque becomes a rolling baseline after its opening
+            // samples. Its size can therefore exceed the opening target during
+            // a live round; a larger history must not disable the ultra-short path.
+            baselineSampleCount >= 2 &&
             roundFrameCount >= 4 &&
             flightProgress >= 0.005
 
@@ -55,7 +58,9 @@ internal object PreFlyTiming {
         flightProgress: Double
     ): Boolean =
         !isLongRound &&
-            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
+            // Rolling baseline history may exceed the opening sample target.
+            // Eligibility depends on having a usable baseline, not its current size.
+            baselineSampleCount >= 2 &&
             roundFrameCount >= 5 &&
             flightProgress >= 0.08
 

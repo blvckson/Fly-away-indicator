@@ -306,10 +306,16 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             // aircraft-trajectory disturbance here. The production scorer requires
             // independent corroboration; a background-only pulse must not pass it.
             val cueElapsedMs = (elapsed - signalAtMs).coerceAtLeast(0L)
-            val disturbanceEnvelope = (cueElapsedMs / 180.0).toFloat().coerceIn(0f, 1f)
-            val aircraftDisturbance = if (stage == Stage.FLIGHT && cueElapsedMs > 0L) {
-                0.045f * disturbanceEnvelope *
-                    sin((cueElapsedMs / 220.0) * 2.0 * PI).toFloat()
+            val disturbanceProgress = (cueElapsedMs / 600.0).coerceIn(0.0, 1.0)
+            // Create one unmistakable, time-bounded reversal from the normal
+            // rightward aircraft path. The prior low-amplitude oscillation often
+            // landed near a zero crossing when the emulator captured its first
+            // post-cue frame, so the independent aircraft-behaviour channel was
+            // absent until the synthetic flight was almost over.
+            val aircraftDisturbance = if (
+                stage == Stage.FLIGHT && cueElapsedMs in 1L..600L
+            ) {
+                (-0.09f * sin(disturbanceProgress * PI)).toFloat()
             } else 0f
             val planeX = (w * (0.51f + 0.30f * progress + 0.02f * ramp) +
                 w * aircraftDisturbance).coerceIn(w * 0.12f, w * 0.88f)

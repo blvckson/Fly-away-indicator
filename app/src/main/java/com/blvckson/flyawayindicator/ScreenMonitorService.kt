@@ -334,7 +334,6 @@ class ScreenMonitorService : Service() {
         val state=detector.inspect(
             frame,textEvidence,multiplierBehaviour.samples,multiplierBehaviour.stabilityScore
         )
-        var sceneAppearance=sceneAppearanceTracker.observe(frame)
         val change=lastFrame?.let{frameDifference(it,frame)} ?: 0.0
         recentChanges.addLast(change)
         while(recentChanges.size>24)recentChanges.removeFirst()
@@ -358,6 +357,10 @@ class ScreenMonitorService : Service() {
             state.sceneScore >= 0.16 &&
             state.planeScore >= 0.08 &&
             state.multiplierVisualScore >= 0.07
+        // Only sample the extra scene descriptors while a verified flight is
+        // live (or its active round is resolving); avoid idle-screen CPU cost.
+        var sceneAppearance=if(visualLive || indicatorPhaseMachine.isRoundActive)
+            sceneAppearanceTracker.observe(frame) else AviatorSceneAppearance()
 
         // The aircraft/game detector already confirms consecutive live frames.
         // Use one phase controller so no second counter or OCR cooldown delays

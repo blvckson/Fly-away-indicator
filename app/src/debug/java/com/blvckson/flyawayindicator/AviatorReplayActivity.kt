@@ -199,7 +199,10 @@ private class AviatorReplayView(context: android.content.Context) : View(context
 
         val progress = if (stage == Stage.CALIBRATION) 0f else
             (elapsed.toFloat() / roundDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
-        val rampWindowMs = if (roundDurationMs <= 2_500L) 450f else 900f
+        // Give the test-only ultra-short cue a sharp, observable rise. It starts
+        // after the monitor has had time to confirm the live round, not during
+        // the opening/OCR-acquisition interval.
+        val rampWindowMs = if (roundDurationMs <= 2_500L) 200f else 900f
         val ramp = if (stage == Stage.FLIGHT && elapsed >= signalAtMs) {
             ((elapsed - signalAtMs).toFloat() / rampWindowMs).coerceIn(0f, 1f)
         } else 0f

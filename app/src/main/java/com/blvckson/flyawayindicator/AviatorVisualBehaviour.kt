@@ -178,6 +178,8 @@ internal class MultiplierBehaviourTracker {
     fun needsSample(observedAtMillis: Long): Boolean =
         observedAtMillis > 0L && observedAtMillis != lastObservedAt
 
+    fun currentState(): MultiplierBehaviourState = lastState
+
     fun observe(appearance: MultiplierAppearance?, observedAtMillis: Long): MultiplierBehaviourState {
         if (observedAtMillis <= 0L || observedAtMillis == lastObservedAt) return lastState
         lastObservedAt = observedAtMillis

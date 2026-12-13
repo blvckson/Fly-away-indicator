@@ -490,7 +490,7 @@ class AviatorVideoReplayActivity : Activity() {
             "plane_present,plane_x_norm,plane_y_norm,aircraft_behaviour,movement,trend,central," +
             "multiplier_appearance,multiplier_value,multiplier_delta,multiplier_growth_per_sec," +
             "multiplier_growth_acceleration,multiplier_reanchored,graph_red_coverage,graph_red_extent," +
-            "graph_red_vertical_center,"
+            "graph_red_vertical_center," +
             "blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
             "luminance_spread,edge_activity,red_coverage_delta,red_extent_delta," +
             "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\n")

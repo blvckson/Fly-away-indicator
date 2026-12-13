@@ -524,4 +524,124 @@ class IndicatorRoundEndDetectorTest {
         assertTrue(detector.isConfirmed(1_800L, 12_500L, current))
     }
 
+
+
+    @Test
+    fun resultToLiveBridgeConfirmsRestartWhenNewAircraftIsAlreadyBeyondOpeningRegion() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+
+        // Establish meaningful travel in the previous round.
+        detector.observeFrame(
+            1_050L, 10_050L, true, liveEvidence(10_050L),
+            planeX = 350f, planeY = 900f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+
+        // Two distinct, fresh result-layout samples arrive while the aircraft is absent.
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
+
+        // The next round's first detected aircraft is already far from the old
+        // opening point. The result-to-live OCR transition, not guessed geometry,
+        // must release the previous round's one-warning lock.
+        val firstLiveFrame = detector.observeFrame(
+            1_700L, 10_700L, true, liveEvidence(10_700L),
+            planeX = 700f, planeY = 350f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertFalse(firstLiveFrame)
+
+        val secondLiveFrame = detector.observeFrame(
+            1_800L, 10_800L, true, liveEvidence(10_800L),
+            planeX = 750f, planeY = 300f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        assertTrue(secondLiveFrame)
+    }
+
+    @Test
+    fun resultToLiveBridgeCannotReuseTheSameLiveOcrTimestamp() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+        detector.observeFrame(
+            1_050L, 10_050L, true, liveEvidence(10_050L),
+            planeX = 350f, planeY = 900f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
+
+        assertFalse(
+            detector.observeFrame(
+                1_700L, 10_700L, true, liveEvidence(10_700L),
+                planeX = 700f, planeY = 350f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+        assertFalse(
+            detector.observeFrame(
+                1_770L, 10_770L, true, liveEvidence(10_700L),
+                planeX = 720f, planeY = 330f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+        assertTrue(
+            detector.observeFrame(
+                1_840L, 10_840L, true, liveEvidence(10_840L),
+                planeX = 740f, planeY = 310f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+    }
+
+    @Test
+    fun resultToLiveBridgeDoesNotConfirmWithoutMeasuredPriorFlightProgress() {
+        val detector = IndicatorRoundEndDetector()
+        detector.beginRound(
+            planePresent = true,
+            lastObservedTextAtMs = 10_000L,
+            planeX = 100f,
+            planeY = 1_500f,
+            screenWidth = 1_000,
+            screenHeight = 2_000
+        )
+        detector.observeFrame(
+            1_050L, 10_050L, true, liveEvidence(10_050L),
+            planeX = 120f, planeY = 1_480f,
+            frameWidth = 1_000, frameHeight = 2_000
+        )
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
+
+        assertFalse(
+            detector.observeFrame(
+                1_700L, 10_700L, true, liveEvidence(10_700L),
+                planeX = 700f, planeY = 350f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+        assertFalse(
+            detector.observeFrame(
+                1_800L, 10_800L, true, liveEvidence(10_800L),
+                planeX = 750f, planeY = 300f,
+                frameWidth = 1_000, frameHeight = 2_000
+            )
+        )
+    }
+
 }

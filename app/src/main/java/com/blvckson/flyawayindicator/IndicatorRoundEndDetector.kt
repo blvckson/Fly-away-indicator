@@ -155,10 +155,20 @@ internal class IndicatorRoundEndDetector(
                 betReadyTextSamples =
                     (betReadyTextSamples + 1).coerceAtMost(requiredBetReadyTextSamples + 1)
                 if (!planePresent && planeMissingSinceMs > 0L) {
-                    postFlightBetReadySamples =
-                        (postFlightBetReadySamples + 1).coerceAtMost(requiredBetReadyTextSamples)
-                    if (postFlightBetReadySamples >= requiredBetReadyTextSamples) {
-                        resultBridgeArmed = true
+                    // The bypass-geometry bridge requires the explicit fresh
+                    // WAITING FOR NEXT ROUND layout, not merely a BET/AUTO OCR hit.
+                    // This keeps an ordinary aircraft-detector reacquisition from
+                    // being mistaken for a completed round.
+                    if (evidence.waitingForNextRoundPresent) {
+                        postFlightBetReadySamples =
+                            (postFlightBetReadySamples + 1).coerceAtMost(requiredBetReadyTextSamples)
+                        if (postFlightBetReadySamples >= requiredBetReadyTextSamples) {
+                            resultBridgeArmed = true
+                        }
+                    } else {
+                        postFlightBetReadySamples = 0
+                        resultBridgeArmed = false
+                        resetResultBridgeCandidate()
                     }
                 }
             } else {

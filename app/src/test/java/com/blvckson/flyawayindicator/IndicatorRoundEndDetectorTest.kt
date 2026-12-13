@@ -5,21 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IndicatorRoundEndDetectorTest {
-    private fun readyEvidence(
-        observedAt: Long,
-        cashOutPresent: Boolean = false,
-        waitingForNextRoundPresent: Boolean = false
-    ) = AviatorTextEvidence(
-        verified = true,
-        multiplierPresent = true,
-        aviatorLabelPresent = true,
-        gameControlsPresent = true,
-        betButtonPresent = true,
-        cashOutPresent = cashOutPresent,
-        endConfirmed = false,
-        observedAtMillis = observedAt,
-        waitingForNextRoundPresent = waitingForNextRoundPresent
-    )
+    private fun readyEvidence(observedAt: Long, cashOutPresent: Boolean = false) =
+        AviatorTextEvidence(
+            verified = true,
+            multiplierPresent = true,
+            aviatorLabelPresent = true,
+            gameControlsPresent = true,
+            betButtonPresent = true,
+            cashOutPresent = cashOutPresent,
+            endConfirmed = false,
+            observedAtMillis = observedAt
+        )
 
     private fun liveEvidence(observedAt: Long) = AviatorTextEvidence(
         verified = true,
@@ -550,8 +546,8 @@ class IndicatorRoundEndDetectorTest {
         )
 
         // Two distinct, fresh result-layout samples arrive while the aircraft is absent.
-        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L, waitingForNextRoundPresent = true))
-        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L, waitingForNextRoundPresent = true))
+        detector.observeFrame(1_200L, 10_200L, false, readyEvidence(10_200L))
+        detector.observeFrame(1_500L, 10_500L, false, readyEvidence(10_500L))
 
         // The next round's first detected aircraft is already far from the old
         // opening point. The result-to-live OCR transition, not guessed geometry,

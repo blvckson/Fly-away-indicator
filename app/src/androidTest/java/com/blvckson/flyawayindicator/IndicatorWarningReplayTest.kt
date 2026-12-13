@@ -336,7 +336,7 @@ class IndicatorWarningReplayTest {
                 // The recordings include a roughly 1.5s 1.13x round. Exercise
                 // the fast scoring path at that duration, then cover the ~3s
                 // 1.28x round and longer round classes.
-                RoundCase("very-short", 1_500L, 1_000L),
+                RoundCase("very-short", 1_500L, 700L),
                 RoundCase("ultra-short", 3_200L, 1_000L),
                 RoundCase("short", 5_500L, 2_600L),
                 RoundCase("extended-short", 9_000L, 4_800L),

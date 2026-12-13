@@ -180,6 +180,12 @@ internal class MultiplierBehaviourTracker {
 
     fun currentState(): MultiplierBehaviourState = lastState
 
+    /** Drop stale evidence without discarding the established appearance baseline. */
+    fun clearCurrentSignal(): MultiplierBehaviourState {
+        lastState = lastState.copy(present = false, changeScore = 0.0)
+        return lastState
+    }
+
     fun observe(appearance: MultiplierAppearance?, observedAtMillis: Long): MultiplierBehaviourState {
         if (observedAtMillis <= 0L || observedAtMillis == lastObservedAt) return lastState
         lastObservedAt = observedAtMillis

@@ -97,6 +97,15 @@ class AviatorTextVerifier {
                     val aviatorWord = text.contains("aviator") || text.contains("flew away")
                     val betButtonPresent = Pattern.compile("\\bbet\\b").matcher(text).find()
                     val cashOutPresent = text.contains("cash out") || text.contains("cashout")
+                    val waitingPresent = text.contains("waiting for next round") ||
+                        text.contains("waiting for next")
+                    val cancelPresent = Pattern.compile("\\bcancel\\b").matcher(text).find()
+                    val autoPresent = Pattern.compile("\\bauto\\b").matcher(text).find()
+                    val winBannerPresent = text.contains("you have cashed out") ||
+                        Pattern.compile("\\bwin\\b").matcher(text).find()
+                    val historyPanelPresent = text.contains("history") ||
+                        text.contains("all bets") || text.contains("participants")
+                    val brandMarkPresent = text.contains("spribe") || text.contains("aa.game")
                     val betControl = text.contains("bet") &&
                         (text.contains("auto") || cashOutPresent)
                     // Do not let this app's own waiting text (or unrelated text that
@@ -128,7 +137,13 @@ class AviatorTextVerifier {
                         betButtonPresent = betButtonPresent,
                         cashOutPresent = cashOutPresent,
                         multiplierBounds = multiplierBounds,
-                        observedAtMillis = System.currentTimeMillis()
+                        observedAtMillis = System.currentTimeMillis(),
+                        waitingForNextRoundPresent = waitingPresent,
+                        cancelPresent = cancelPresent,
+                        autoControlPresent = autoPresent,
+                        winBannerPresent = winBannerPresent,
+                        historyPanelPresent = historyPanelPresent,
+                        brandMarkPresent = brandMarkPresent
                     )
                 }
                 .addOnFailureListener {

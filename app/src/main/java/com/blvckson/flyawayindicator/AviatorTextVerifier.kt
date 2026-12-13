@@ -99,10 +99,10 @@ class AviatorTextVerifier {
                     val cashOutPresent = text.contains("cash out") || text.contains("cashout")
                     val waitingPresent = text.contains("waiting for next round") ||
                         text.contains("waiting for next")
-                    val cancelPresent = Pattern.compile("\\bcancel\\b").matcher(text).find()
-                    val autoPresent = Pattern.compile("\\bauto\\b").matcher(text).find()
+                    val cancelPresent = text.contains("cancel")
+                    val autoPresent = text.contains("auto")
                     val winBannerPresent = text.contains("you have cashed out") ||
-                        Pattern.compile("\\bwin\\b").matcher(text).find()
+                        text.contains("win ") || text.contains("win!")
                     val historyPanelPresent = text.contains("history") ||
                         text.contains("all bets") || text.contains("participants")
                     val brandMarkPresent = text.contains("spribe") || text.contains("aa.game")

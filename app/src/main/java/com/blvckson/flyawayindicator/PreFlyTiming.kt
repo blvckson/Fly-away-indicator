@@ -45,7 +45,7 @@ internal object PreFlyTiming {
     ): Boolean =
         roundElapsedMs in 350L..ULTRA_SHORT_WINDOW_MS &&
             baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
-            roundFrameCount >= 5 &&
+            roundFrameCount >= 4 &&
             flightProgress >= 0.005
 
     fun isFastShortPathReady(

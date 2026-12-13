@@ -306,14 +306,23 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             // aircraft-trajectory disturbance here. The production scorer requires
             // independent corroboration; a background-only pulse must not pass it.
             val cueElapsedMs = (elapsed - signalAtMs).coerceAtLeast(0L)
-            val aircraftCueActive = stage == Stage.FLIGHT && cueElapsedMs in 1L..600L
-            // Temporarily change the aircraft's aspect ratio while keeping the
-            // connected component inside the production detector's compact-plane
-            // bounds. A purely positional wobble remained smooth enough to score
-            // as normal flight on API 27, so it did not exercise the independent
-            // aircraft-behaviour corroborator.
-            val aircraftWidthScale = if (aircraftCueActive) 1.45f else 1.0f
-            val aircraftHeightScale = if (aircraftCueActive) 0.70f else 1.0f
+            val aircraftCueActive = stage == Stage.FLIGHT && cueElapsedMs in 1L..840L
+            // Alternate two compact, clearly distinct aircraft aspect ratios during
+            // the controlled cue. One initial shape change can be absorbed into the
+            // live detector's opening baseline if capture starts late; alternating
+            // shapes create repeated, independently measurable continuity changes
+            // while keeping the red aircraft component inside detector bounds.
+            val aircraftCueState = if (aircraftCueActive) (cueElapsedMs / 280L) % 2L else -1L
+            val aircraftWidthScale = when (aircraftCueState) {
+                0L -> 1.35f
+                1L -> 0.75f
+                else -> 1.0f
+            }
+            val aircraftHeightScale = when (aircraftCueState) {
+                0L -> 0.70f
+                1L -> 1.30f
+                else -> 1.0f
+            }
             val planeX = w * (0.51f + 0.30f * progress + 0.02f * ramp).coerceAtMost(0.83f)
             val planeY = h * (0.66f - 0.42f * progress - 0.05f * ramp).coerceAtLeast(0.20f)
             drawAircraft(

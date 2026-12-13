@@ -76,9 +76,10 @@ class ScreenMonitorService : Service() {
     private lateinit var frameQueue:LatestFrameQueue<CapturedFrame>
     private lateinit var main:Handler
     private var overlay:TextView?=null
-    private var preview:ImageView?=null
+    @Volatile private var preview:ImageView?=null
     private var overlayContainer:LinearLayout?=null
     private var previewBitmap:Bitmap?=null
+    @Volatile private var previewVisible=false
     private var lastPreviewUpdate=0L
     private var previewWidth=220
     private var previewHeight=390
@@ -160,7 +161,10 @@ class ScreenMonitorService : Service() {
         override fun onReceive(context:android.content.Context?,intent:Intent?){
             if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0) return
             when (intent?.action) {
-                ACTION_DEBUG_HIDE_PREVIEW -> main.post { preview?.visibility=android.view.View.GONE }
+                ACTION_DEBUG_HIDE_PREVIEW -> main.post {
+                    previewVisible=false
+                    preview?.visibility=android.view.View.GONE
+                }
                 ACTION_DEBUG_HIDE_OVERLAY -> main.post { hideDebugOverlay() }
             }
         }
@@ -254,6 +258,7 @@ class ScreenMonitorService : Service() {
         if (panel != null) {
             try { wm?.removeView(panel) } catch (_: Throwable) {}
         }
+        previewVisible = false
         overlayContainer = null
         overlay = null
         preview = null
@@ -856,6 +861,18 @@ class ScreenMonitorService : Service() {
                     ).coerceAtLeast(0L)
                     latchedRedSignalReport=lastIndicatorSignalReport +
                         " | " + lastVisualObservationReport
+                    // Queue RED immediately at the decision point, before debug
+                    // telemetry or optional capture-side work can compete for the
+                    // main looper. The bottom-of-frame publish remains deduplicated.
+                    publish(
+                        status="PRE-FLY-AWAY DETECTED",
+                        pre=true,
+                        statement="Pre-fly-away visual/behavioural transition detected. Red indicator ON. $latchedRedSignalReport",
+                        eventElapsedMs=indicatorRedCapturedAtElapsedMs,
+                        eventProcessedAtElapsedMs=indicatorRedProcessedAtElapsedMs,
+                        eventQueueDelayMs=indicatorRedQueueDelayMs,
+                        eventProcessingMs=indicatorRedProcessingMs
+                    )
                     // Vibrate only for the single permitted GREEN -> RED transition.
                     vibrateForPreFlyAway()
                 }
@@ -1233,12 +1250,19 @@ class ScreenMonitorService : Service() {
     }
 
     private fun updateLivePreview(frame:Bitmap){
+        // The preview is optional. Do not resize captured frames while the overlay
+        // is hidden or its image panel is collapsed; this work competes with the
+        // live detector and queues avoidable main-thread UI tasks.
+        if(!previewVisible || preview==null)return
         val now=System.currentTimeMillis()
-        // Refresh the optional live preview less often to reduce UI/bitmap overhead.
-        if(now-lastPreviewUpdate<300L)return
+        if(now-lastPreviewUpdate<500L)return
         lastPreviewUpdate=now
         val copy=try{Bitmap.createScaledBitmap(frame,previewWidth,previewHeight,true)}catch(_:Throwable){return}
         main.post{
+            if(!previewVisible || preview==null){
+                copy.recycle()
+                return@post
+            }
             val old=previewBitmap
             previewBitmap=copy
             preview?.setImageBitmap(copy)
@@ -1289,6 +1313,7 @@ class ScreenMonitorService : Service() {
         lp.y=overlayPrefs.getInt("y",80).coerceAtLeast(0)
         close.setOnClickListener{
             try { wm?.removeView(panel) } catch (_:Throwable) {}
+            previewVisible=false
             overlayContainer=null
             overlay=null
             preview=null
@@ -1337,6 +1362,7 @@ class ScreenMonitorService : Service() {
                 if(!touchMoved){
                     val visible=image.visibility==android.view.View.VISIBLE
                     image.visibility=if(visible) android.view.View.GONE else android.view.View.VISIBLE
+                    previewVisible=!visible
                     label.text=buildOverlayText(if(recording) "RECORDING ROUND $round" else "WAITING FOR GAME SCREEN",indicatorPreDetected)
                     if(!visible) label.text=label.text.toString()+"\nLive preview: actual captured screen"
                 }
@@ -1350,6 +1376,7 @@ class ScreenMonitorService : Service() {
         overlayContainer=panel
         overlay=label
         preview=image
+        previewVisible=true
         previewWidth=overlayPrefs.getInt("preview_width",previewWidth).coerceIn(120,420)
         previewHeight=overlayPrefs.getInt("preview_height",previewHeight).coerceIn(180,760)
         image.layoutParams=LinearLayout.LayoutParams(previewWidth,previewHeight)
@@ -1404,6 +1431,7 @@ class ScreenMonitorService : Service() {
             redReader.close()
             textVerifier.close()
         }
+        previewVisible=false
         overlayContainer?.let{wm?.removeView(it)};overlayContainer=null;overlay=null;preview=null
         previewBitmap?.recycle();previewBitmap=null
         thread.quitSafely()

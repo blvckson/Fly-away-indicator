@@ -20,7 +20,10 @@ internal object LiveStartPolicy {
 
         val strongTwoFrameStart = stableHits >= 2 &&
             confidence >= 0.40 &&
-            centralScore >= 0.10 &&
+            // Match the live detector's minimum central candidate gate. Requiring
+            // 0.10 here forced otherwise well-formed rounds through a third slow
+            // frame even when the plane, scene and identity were already confirmed.
+            centralScore >= 0.07 &&
             sceneScore >= 0.18 &&
             planeScore >= 0.10
 

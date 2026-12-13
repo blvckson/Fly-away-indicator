@@ -289,6 +289,19 @@ class PreFlyTimingTest {
     }
 
     @Test
+    fun ultraShortPathUsesTwoConfirmedFramesAtLowCaptureCadence() {
+        // Ultra-short readiness already gates round age, baseline, flight progress
+        // and independent corroboration before this shorter hold is used.
+        assertEquals(2, PreFlyTiming.requiredConfirmations(
+            frameDeltaMs = 50L,
+            independentSignals = 2,
+            ultraShortRound = true
+        ))
+        // Ordinary short/medium rounds keep their existing three-frame rule.
+        assertEquals(3, PreFlyTiming.requiredConfirmations(50L, 2))
+    }
+
+    @Test
     fun longRoundPathWaitsUntilTheFourXTimeBoundary() {
         val signals = PreFlySignals(
             trend = 0.90, central = 0.30, plane = 0.65, movement = 0.55, multiplier = 0.35

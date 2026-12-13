@@ -306,21 +306,20 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             // aircraft-trajectory disturbance here. The production scorer requires
             // independent corroboration; a background-only pulse must not pass it.
             val cueElapsedMs = (elapsed - signalAtMs).coerceAtLeast(0L)
-            val disturbanceProgress = (cueElapsedMs / 600.0).coerceIn(0.0, 1.0)
-            // Create one unmistakable, time-bounded reversal from the normal
-            // rightward aircraft path. The prior low-amplitude oscillation often
-            // landed near a zero crossing when the emulator captured its first
-            // post-cue frame, so the independent aircraft-behaviour channel was
-            // absent until the synthetic flight was almost over.
-            val aircraftDisturbance = if (
-                stage == Stage.FLIGHT && cueElapsedMs in 1L..600L
-            ) {
-                (-0.09f * sin(disturbanceProgress * PI)).toFloat()
-            } else 0f
-            val planeX = (w * (0.51f + 0.30f * progress + 0.02f * ramp) +
-                w * aircraftDisturbance).coerceIn(w * 0.12f, w * 0.88f)
+            val aircraftCueActive = stage == Stage.FLIGHT && cueElapsedMs in 1L..600L
+            // Temporarily change the aircraft's aspect ratio while keeping the
+            // connected component inside the production detector's compact-plane
+            // bounds. A purely positional wobble remained smooth enough to score
+            // as normal flight on API 27, so it did not exercise the independent
+            // aircraft-behaviour corroborator.
+            val aircraftWidthScale = if (aircraftCueActive) 1.45f else 1.0f
+            val aircraftHeightScale = if (aircraftCueActive) 0.70f else 1.0f
+            val planeX = w * (0.51f + 0.30f * progress + 0.02f * ramp).coerceAtMost(0.83f)
             val planeY = h * (0.66f - 0.42f * progress - 0.05f * ramp).coerceAtLeast(0.20f)
-            drawAircraft(canvas, planeX, planeY, w * 0.090f)
+            drawAircraft(
+                canvas, planeX, planeY, w * 0.090f,
+                aircraftWidthScale, aircraftHeightScale
+            )
         } else if (ended) {
             // Give the real OCR pipeline a clean, separated result label. The old
             // oversized no-space word overlapped the multiplier badge and was not
@@ -338,18 +337,27 @@ private class AviatorReplayView(context: android.content.Context) : View(context
         postInvalidateDelayed(70L)
     }
 
-    private fun drawAircraft(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+    private fun drawAircraft(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        size: Float,
+        widthScale: Float = 1.0f,
+        heightScale: Float = 1.0f
+    ) {
+        val sx = size * widthScale
+        val sy = size * heightScale
         planePath.reset()
-        planePath.moveTo(cx - size * 0.50f, cy)
-        planePath.lineTo(cx - size * 0.13f, cy - size * 0.13f)
-        planePath.lineTo(cx + size * 0.10f, cy - size * 0.13f)
-        planePath.lineTo(cx + size * 0.26f, cy - size * 0.34f)
-        planePath.lineTo(cx + size * 0.39f, cy - size * 0.34f)
-        planePath.lineTo(cx + size * 0.30f, cy)
-        planePath.lineTo(cx + size * 0.39f, cy + size * 0.34f)
-        planePath.lineTo(cx + size * 0.26f, cy + size * 0.34f)
-        planePath.lineTo(cx + size * 0.10f, cy + size * 0.13f)
-        planePath.lineTo(cx - size * 0.13f, cy + size * 0.13f)
+        planePath.moveTo(cx - sx * 0.50f, cy)
+        planePath.lineTo(cx - sx * 0.13f, cy - sy * 0.13f)
+        planePath.lineTo(cx + sx * 0.10f, cy - sy * 0.13f)
+        planePath.lineTo(cx + sx * 0.26f, cy - sy * 0.34f)
+        planePath.lineTo(cx + sx * 0.39f, cy - sy * 0.34f)
+        planePath.lineTo(cx + sx * 0.30f, cy)
+        planePath.lineTo(cx + sx * 0.39f, cy + sy * 0.34f)
+        planePath.lineTo(cx + sx * 0.26f, cy + sy * 0.34f)
+        planePath.lineTo(cx + sx * 0.10f, cy + sy * 0.13f)
+        planePath.lineTo(cx - sx * 0.13f, cy + sy * 0.13f)
         planePath.close()
         fill.color = Color.rgb(255, 45, 35)
         canvas.drawPath(planePath, fill)

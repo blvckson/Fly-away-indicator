@@ -9,27 +9,41 @@ class AviatorRoundLayoutPolicyTest {
         observedAt: Long = 10_000L,
         bet: Boolean = true,
         cashOut: Boolean = false,
+        waiting: Boolean = false,
         end: Boolean = false
     ) = AviatorTextEvidence(
         multiplierPresent = true,
         gameControlsPresent = true,
         betButtonPresent = bet,
         cashOutPresent = cashOut,
+        waitingForNextRoundPresent = waiting,
         endConfirmed = end,
         observedAtMillis = observedAt
     )
 
     @Test
-    fun freshBetReadyLayoutWithoutCashOutIsAResultLayout() {
-        assertTrue(AviatorRoundLayoutPolicy.isResultLayout(evidence(), 10_500L))
+    fun freshWaitingBetReadyLayoutWithoutCashOutIsAResultLayout() {
+        assertTrue(
+            AviatorRoundLayoutPolicy.isResultLayout(
+                evidence(waiting = true), 10_500L
+            )
+        )
+    }
+
+    @Test
+    fun betAndAutoControlsWithoutWaitingMarkerDoNotSuppressLiveScoring() {
+        assertFalse(
+            AviatorRoundLayoutPolicy.isResultLayout(
+                evidence(waiting = false, cashOut = false), 10_500L
+            )
+        )
     }
 
     @Test
     fun liveCashOutControlPreventsResultClassification() {
         assertFalse(
             AviatorRoundLayoutPolicy.isResultLayout(
-                evidence(cashOut = true),
-                10_500L
+                evidence(waiting = true, cashOut = true), 10_500L
             )
         )
     }
@@ -38,20 +52,17 @@ class AviatorRoundLayoutPolicyTest {
     fun incompleteOrStaleOcrDoesNotLookLikeAResult() {
         assertFalse(
             AviatorRoundLayoutPolicy.isResultLayout(
-                evidence(bet = false),
-                10_500L
+                evidence(bet = false, waiting = true), 10_500L
             )
         )
         assertFalse(
             AviatorRoundLayoutPolicy.isResultLayout(
-                evidence(observedAt = 8_799L),
-                10_000L
+                evidence(observedAt = 8_799L, waiting = true), 10_000L
             )
         )
         assertFalse(
             AviatorRoundLayoutPolicy.isResultLayout(
-                evidence(observedAt = 10_100L),
-                10_000L
+                evidence(observedAt = 10_100L, waiting = true), 10_000L
             )
         )
     }

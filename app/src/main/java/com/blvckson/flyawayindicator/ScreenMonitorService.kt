@@ -57,6 +57,7 @@ class ScreenMonitorService : Service() {
     private val detector=LiveScreenDetector()
     private val textVerifier=AviatorTextVerifier()
     private val multiplierBehaviourTracker=MultiplierBehaviourTracker()
+    private val multiplierProgressTracker=AviatorMultiplierProgressTracker()
     private val sceneAppearanceTracker=AviatorSceneAppearanceTracker()
     private val indicatorPhaseMachine=IndicatorPhaseMachine()
     private val indicatorRoundEndDetector=IndicatorRoundEndDetector()
@@ -325,6 +326,9 @@ class ScreenMonitorService : Service() {
     ){
         textVerifier.inspect(frame)
         val textEvidence=textVerifier.evidence()
+        var multiplierProgress=multiplierProgressTracker.observe(
+            textEvidence.multiplierValue,textEvidence.observedAtMillis
+        )
         val multiplierAppearance=if(multiplierBehaviourTracker.needsSample(textEvidence.observedAtMillis)) {
             MultiplierAppearanceSampler.sample(frame,textEvidence.multiplierBounds)
         } else null
@@ -521,6 +525,10 @@ class ScreenMonitorService : Service() {
         if(screenSessionEnded || roundStarted || roundEnded){
             sceneAppearanceTracker.reset()
             sceneAppearance=sceneAppearanceTracker.observe(frame)
+            multiplierProgressTracker.reset()
+            multiplierProgress=multiplierProgressTracker.observe(
+                textEvidence.multiplierValue,textEvidence.observedAtMillis
+            )
             lastVisualObservationAtMs=0L
         }
         val roundElapsedMs=if(indicatorRoundStartedAtMs>0L)
@@ -536,7 +544,8 @@ class ScreenMonitorService : Service() {
                 " | ${textEvidence.visualUiLine()} | $planeSummary" +
                 " continuity=${(state.aircraftBehaviourScore*100).toInt()}%" +
                 " movement=${(state.movementScore*100).toInt()}%" +
-                " multiplier-styleΔ=${(multiplierBehaviour.changeScore*100).toInt()}%"
+                " multiplier-styleΔ=${(multiplierBehaviour.changeScore*100).toInt()}% | " +
+                multiplierProgress.diagnosticLine()
             val refreshSequence=statusUiSequence.get()
             main.post {
                 if(statusUiSequence.get()==refreshSequence && overlayExpanded){
@@ -948,6 +957,12 @@ class ScreenMonitorService : Service() {
                     .putExtra("aircraftSignal",debugAircraft)
                     .putExtra("movementSignal",debugMovement)
                     .putExtra("multiplierSignal",debugMultiplier)
+                    .putExtra("multiplierValue",multiplierProgress.value ?: Double.NaN)
+                    .putExtra("multiplierDelta",multiplierProgress.delta)
+                    .putExtra("multiplierGrowthPerSecond",multiplierProgress.growthPerSecond)
+                    .putExtra("multiplierGrowthAcceleration",multiplierProgress.growthAccelerationPerSecondSquared)
+                    .putExtra("multiplierProgressSamples",multiplierProgress.samples)
+                    .putExtra("multiplierReanchored",multiplierProgress.reanchored)
                     .putExtra("graphRedCoverage",sceneAppearance.graphRedCoverage)
                     .putExtra("graphRedExtent",sceneAppearance.graphRedRightExtent)
                     .putExtra("graphRedVerticalCenter",sceneAppearance.graphRedVerticalCenter)

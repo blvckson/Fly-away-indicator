@@ -351,12 +351,17 @@ class ScreenMonitorService : Service() {
         val multiplierSampleDue=multiplierBoundsFresh &&
             (lastMultiplierAppearanceSampleElapsedMs==0L ||
                 capturedAtElapsedMs-lastMultiplierAppearanceSampleElapsedMs>=100L)
-        var multiplierBehaviour=if(multiplierSampleDue) {
-            lastMultiplierAppearanceSampleElapsedMs=capturedAtElapsedMs
-            val appearance=MultiplierAppearanceSampler.sample(frame,textEvidence.multiplierBounds)
-            multiplierBehaviourTracker.observe(appearance,capturedAtElapsedMs)
-        } else {
-            multiplierBehaviourTracker.currentState()
+        var multiplierBehaviour=when {
+            !multiplierBoundsFresh -> {
+                lastMultiplierAppearanceSampleElapsedMs=0L
+                multiplierBehaviourTracker.clearCurrentSignal()
+            }
+            multiplierSampleDue -> {
+                lastMultiplierAppearanceSampleElapsedMs=capturedAtElapsedMs
+                val appearance=MultiplierAppearanceSampler.sample(frame,textEvidence.multiplierBounds)
+                multiplierBehaviourTracker.observe(appearance,capturedAtElapsedMs)
+            }
+            else -> multiplierBehaviourTracker.currentState()
         }
         val state=detector.inspect(
             frame,textEvidence,multiplierBehaviour.samples,multiplierBehaviour.stabilityScore

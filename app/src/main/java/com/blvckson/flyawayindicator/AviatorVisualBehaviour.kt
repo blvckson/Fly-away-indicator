@@ -31,7 +31,13 @@ internal data class AviatorTextEvidence(
     val betButtonPresent: Boolean = false,
     val cashOutPresent: Boolean = false,
     val multiplierBounds: MultiplierTextBounds? = null,
-    val observedAtMillis: Long = 0L
+    val observedAtMillis: Long = 0L,
+    val waitingForNextRoundPresent: Boolean = false,
+    val cancelPresent: Boolean = false,
+    val autoControlPresent: Boolean = false,
+    val winBannerPresent: Boolean = false,
+    val historyPanelPresent: Boolean = false,
+    val brandMarkPresent: Boolean = false
 )
 
 internal data class MultiplierAppearance(

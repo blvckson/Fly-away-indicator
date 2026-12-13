@@ -496,10 +496,11 @@ class IndicatorWarningReplayTest {
                 val minimumWarningLeadMs =
                     if (roundCase.durationMs <= 1_500L) 200L else 500L
                 assertTrue(
-                    "${roundCase.name}: RED did not precede the replayed fly-away by " +
-                        "${minimumWarningLeadMs}ms. lead=${warningLeadTime}ms; " +
+                    "${roundCase.name}: the visible RED state did not precede the replayed fly-away by " +
+                        "${minimumWarningLeadMs}ms. visibleLead=${uiWarningLeadTime}ms; " +
+                        "captureLead=${warningLeadTime}ms; " +
                         "roundTrace=${diagnostics.filter { it.contains("round=true") }.takeLast(45).joinToString(" | ")}",
-                    warningLeadTime >= minimumWarningLeadMs
+                    uiWarningLeadTime >= minimumWarningLeadMs
                 )
                 assertTrue(
                     "${roundCase.name}: the overlay UI update was delayed after the warning decision. " +

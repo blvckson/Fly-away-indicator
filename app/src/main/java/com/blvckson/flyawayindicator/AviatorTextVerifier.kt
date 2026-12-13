@@ -8,13 +8,17 @@ import java.util.Locale
 import java.util.regex.Pattern
 
 /**
- * OCR evidence for Aviator screen identity. The multiplier's numeric value is
- * deliberately not exposed; only its presence and visual bounds are retained.
+ * OCR evidence for Aviator screen identity. The multiplier value is retained only
+ * for descriptive replay telemetry; it is never consumed by the warning scorer.
  */
 internal object AviatorMultiplierTextPattern {
     // Seven integer digits cover the user's very-long-round examples (e.g. 1000004.09x).
     val pattern: Pattern = Pattern.compile(
         "(?<![\\d.])\\b\\d{1,7}(?:\\.\\d{1,3})?\\s*x\\b",
+        Pattern.CASE_INSENSITIVE
+    )
+    val valuePattern: Pattern = Pattern.compile(
+        "(?<![\\d.])(\\d{1,7}(?:\\.\\d{1,3})?)\\s*x\\b",
         Pattern.CASE_INSENSITIVE
     )
 }
@@ -72,6 +76,12 @@ class AviatorTextVerifier {
                             ).find()
                         }
                     val multiplierPresent = multiplierPattern.matcher(text).find()
+                    val multiplierText = multiplierLine?.text
+                        ?.lowercase(Locale.US)?.replace(',', '.')?.replace('×', 'x')
+                    val valueMatcher = multiplierText?.let { AviatorMultiplierTextPattern.valuePattern.matcher(it) }
+                    val multiplierValue = if (valueMatcher != null && valueMatcher.find()) {
+                        valueMatcher.group(1)?.toDoubleOrNull()
+                    } else null
                     val multiplierBounds = multiplierLine?.boundingBox?.let { box ->
                         val originalLeft = cropLeft + box.left / scale
                         val originalTop = cropTop + box.top / scale
@@ -143,7 +153,8 @@ class AviatorTextVerifier {
                         autoControlPresent = autoPresent,
                         winBannerPresent = winBannerPresent,
                         historyPanelPresent = historyPanelPresent,
-                        brandMarkPresent = brandMarkPresent
+                        brandMarkPresent = brandMarkPresent,
+                        multiplierValue = multiplierValue.takeIf { multiplierBounds != null }
                     )
                 }
                 .addOnFailureListener {

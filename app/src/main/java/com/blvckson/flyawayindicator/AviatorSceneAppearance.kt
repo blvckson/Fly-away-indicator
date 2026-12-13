@@ -169,6 +169,84 @@ internal class AviatorSceneAppearanceTracker {
     }
 }
 
+/** Numeric multiplier progress is descriptive only and is never warning evidence. */
+internal data class AviatorMultiplierProgress(
+    val value: Double? = null,
+    val delta: Double = 0.0,
+    val growthPerSecond: Double = 0.0,
+    val growthAccelerationPerSecondSquared: Double = 0.0,
+    val samples: Int = 0,
+    val reanchored: Boolean = false
+) {
+    fun diagnosticLine(): String {
+        val number = value?.let { String.format(java.util.Locale.US, "%.3fx", it) } ?: "unread"
+        return "multiplier=$number Δ=${String.format(java.util.Locale.US, "%+.3f", delta)}" +
+            " rate=${String.format(java.util.Locale.US, "%.3f", growthPerSecond)}/s" +
+            " accel=${String.format(java.util.Locale.US, "%+.3f", growthAccelerationPerSecondSquared)}/s²" +
+            if (reanchored) " (re-anchored)" else ""
+    }
+}
+
+/**
+ * Tracks the OCR-visible multiplier's numeric progression only for replay reports.
+ * Its output is intentionally excluded from PreFlyTiming and RED confirmation.
+ */
+internal class AviatorMultiplierProgressTracker {
+    private var previousValue: Double? = null
+    private var previousAtMillis = 0L
+    private var previousRate = 0.0
+    private var sampleCount = 0
+    private var lastState = AviatorMultiplierProgress()
+
+    fun reset() {
+        previousValue = null
+        previousAtMillis = 0L
+        previousRate = 0.0
+        sampleCount = 0
+        lastState = AviatorMultiplierProgress()
+    }
+
+    fun observe(value: Double?, observedAtMillis: Long): AviatorMultiplierProgress {
+        if (value == null || !value.isFinite() || value < 1.0 ||
+            observedAtMillis <= 0L || observedAtMillis == previousAtMillis
+        ) return lastState
+
+        val oldValue = previousValue
+        val oldAt = previousAtMillis
+        if (oldValue == null || oldAt <= 0L || observedAtMillis < oldAt ||
+            value + 0.000001 < oldValue
+        ) {
+            previousValue = value
+            previousAtMillis = observedAtMillis
+            previousRate = 0.0
+            sampleCount++
+            lastState = AviatorMultiplierProgress(
+                value = value,
+                samples = sampleCount,
+                reanchored = oldValue != null
+            )
+            return lastState
+        }
+
+        val seconds = ((observedAtMillis - oldAt).coerceAtLeast(1L)) / 1000.0
+        val delta = value - oldValue
+        val rate = delta / seconds
+        val acceleration = (rate - previousRate) / seconds
+        previousValue = value
+        previousAtMillis = observedAtMillis
+        previousRate = rate
+        sampleCount++
+        lastState = AviatorMultiplierProgress(
+            value = value,
+            delta = delta,
+            growthPerSecond = rate,
+            growthAccelerationPerSecondSquared = acceleration,
+            samples = sampleCount
+        )
+        return lastState
+    }
+}
+
 /** A text-only state summary; no multiplier digits or monetary amounts are retained. */
 internal fun AviatorTextEvidence.visualUiLine(): String {
     val mode = when {

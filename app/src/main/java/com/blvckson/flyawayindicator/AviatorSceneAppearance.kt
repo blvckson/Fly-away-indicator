@@ -208,13 +208,12 @@ internal class AviatorMultiplierProgressTracker {
 
     fun observe(value: Double?, observedAtMillis: Long): AviatorMultiplierProgress {
         if (value == null || !value.isFinite() || value < 1.0 ||
-            observedAtMillis <= 0L || observedAtMillis == previousAtMillis
+            observedAtMillis <= 0L || observedAtMillis <= previousAtMillis
         ) return lastState
 
         val oldValue = previousValue
         val oldAt = previousAtMillis
-        if (oldValue == null || oldAt <= 0L || observedAtMillis < oldAt ||
-            value + 0.000001 < oldValue
+        if (oldValue == null || oldAt <= 0L || value + 0.000001 < oldValue
         ) {
             previousValue = value
             previousAtMillis = observedAtMillis
@@ -247,7 +246,7 @@ internal class AviatorMultiplierProgressTracker {
     }
 }
 
-/** A text-only state summary; no multiplier digits or monetary amounts are retained. */
+/** Summarizes OCR-recognized UI states without embedding the multiplier value. */
 internal fun AviatorTextEvidence.visualUiLine(): String {
     val mode = when {
         endConfirmed -> "RESULT"

@@ -48,8 +48,9 @@ The new descriptive sampler reports, frame by frame:
 4. Spatial edge activity.
 5. Change in those measurements from the preceding sampled frame.
 6. OCR-visible UI state: live multiplier, BET, CASH OUT, CANCEL, AUTO, WAITING, win toast, history/panel, brand mark and FLEW AWAY.
-7. The existing aircraft position/continuity/movement and multiplier-appearance measurements.
+7. The OCR-read multiplier value, per-sample increase, growth per second and change in growth rate. These numeric values are descriptive only and are never passed to the warning scorer.
+8. The existing aircraft position/continuity/movement and multiplier-appearance measurements.
 
-These measurements are shown in the expanded monitor overlay and included in debug-frame telemetry. The debug-only **Replay real Aviator video** tool now records the measurements against the playback timestamp and adds them to the exported CSV. To collect a test: start the monitor, open More → Replay real Aviator video, play a recording at normal speed, mark each visible FLEW AWAY frame, then export the CSV. The file includes both the RED/end timing rows and the per-frame visual measurements, so each observed change can be compared with a manually marked end.
+These measurements are shown in the expanded monitor overlay and included in debug-frame telemetry. The debug-only **Replay real Aviator video** tool now records the measurements against the playback timestamp and adds them to the exported CSV. To collect a test: start the monitor, open More → Replay real Aviator video, play a recording at normal speed, mark each visible FLEW AWAY frame, then export the CSV. The file includes both the RED/end timing rows and per-frame visual measurements, including multiplier value and growth-rate history, so each observed change can be compared with a manually marked end.
 
 The measurements are **not added to the RED-warning score** in this change. The videos demonstrate that graph fill, multiplier growth, aircraft movement, glow and button states all change during ordinary flight; counting them as warning triggers before testing them against correctly marked end frames would risk producing late or false alerts.

@@ -21,7 +21,7 @@ internal data class MultiplierTextBounds(
         right <= 1.0 && bottom <= 1.0 && right > left && bottom > top
 }
 
-/** This contains only display identity/geometry, never the numeric multiplier value. */
+/** OCR identity/UI evidence; multiplierValue is descriptive replay telemetry only. */
 internal data class AviatorTextEvidence(
     val verified: Boolean = false,
     val multiplierPresent: Boolean = false,

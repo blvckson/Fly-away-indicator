@@ -31,6 +31,17 @@ internal class IndicatorRoundEndDetector(
     private var lastTextObservedAtMs = 0L
     private var betReadyTextSamples = 0
 
+    // A round can restart before OCR sees the new aircraft at its opening
+    // coordinates. A fresh result-layout -> live-CASH-OUT transition is an
+    // independent boundary signal, but it is accepted only after measured
+    // flight progress, an aircraft-absence interval, and distinct OCR samples.
+    private var postFlightBetReadySamples = 0
+    private var resultBridgeArmed = false
+    private var resultBridgeLiveTextSamples = 0
+    private var resultBridgeLastLiveTextAtMs = 0L
+    private var resultBridgePlaneFrames = 0
+    private var resultBridgeLastPlaneFrameAtMs = 0L
+
     private var roundStartX = Float.NaN
     private var roundStartY = Float.NaN
     private var lastPlaneX = Float.NaN
@@ -71,6 +82,9 @@ internal class IndicatorRoundEndDetector(
         planeMissingSinceMs = 0L
         lastTextObservedAtMs = 0L
         betReadyTextSamples = 0
+        postFlightBetReadySamples = 0
+        resultBridgeArmed = false
+        resetResultBridgeCandidate()
         roundStartX = Float.NaN
         roundStartY = Float.NaN
         lastPlaneX = Float.NaN
@@ -120,27 +134,98 @@ internal class IndicatorRoundEndDetector(
         frameWidth: Int = screenWidth,
         frameHeight: Int = screenHeight
     ): Boolean {
+        // Start the absence epoch before counting OCR. This prevents old BET-ready
+        // samples from the lobby/current flight being reused as end evidence.
+        if (!planePresent && planeSeenInRound && planeMissingSinceMs == 0L) {
+            planeMissingSinceMs = nowElapsedMs
+            postFlightBetReadySamples = 0
+            resultBridgeArmed = false
+            resetResultBridgeCandidate()
+        }
+
         // Only strictly newer OCR results count. A delayed callback or repeatedly
-        // reused cached frame cannot manufacture multiple result-screen samples.
+        // reused cached frame cannot manufacture multiple result/live samples.
         if (evidence.observedAtMillis > lastTextObservedAtMs) {
             lastTextObservedAtMs = evidence.observedAtMillis
-            if (isBetReadyEvidence(evidence) && isTextFresh(nowWallMs, evidence)) {
+            val freshText = isTextFresh(nowWallMs, evidence)
+            val betReady = freshText && isBetReadyEvidence(evidence)
+            val liveRestart = freshText && isLiveRestartEvidence(nowWallMs, evidence)
+
+            if (betReady) {
                 betReadyTextSamples =
                     (betReadyTextSamples + 1).coerceAtMost(requiredBetReadyTextSamples + 1)
+                if (!planePresent && planeMissingSinceMs > 0L) {
+                    postFlightBetReadySamples =
+                        (postFlightBetReadySamples + 1).coerceAtMost(requiredBetReadyTextSamples)
+                    if (postFlightBetReadySamples >= requiredBetReadyTextSamples) {
+                        resultBridgeArmed = true
+                    }
+                }
             } else {
                 betReadyTextSamples = 0
+                if (!planePresent && planeMissingSinceMs > 0L) {
+                    postFlightBetReadySamples = 0
+                    resultBridgeArmed = false
+                    resetResultBridgeCandidate()
+                }
+            }
+
+            if (planePresent && resultBridgeArmed && liveRestart) {
+                resultBridgeLiveTextSamples =
+                    (resultBridgeLiveTextSamples + 1).coerceAtMost(requiredBetReadyTextSamples)
+                resultBridgeLastLiveTextAtMs = evidence.observedAtMillis
             }
         }
 
         if (!planePresent) {
             clearRestartCandidate()
-            if (planeSeenInRound && planeMissingSinceMs == 0L) {
-                planeMissingSinceMs = nowElapsedMs
-            }
+            resetResultBridgeCandidate()
             return false
         }
 
         if (planeMissingSinceMs > 0L) {
+            // Some rounds restart so quickly that the first aircraft frame already
+            // lies well beyond the previous round's opening region. When (and only
+            // when) two fresh BET-ready OCR samples were seen during aircraft
+            // absence, use two fresh live OCR samples plus coherent plane frames
+            // to confirm that transition. This avoids treating ordinary detector
+            // reacquisition as a new round.
+            if (resultBridgeArmed) {
+                val normalProgress = maximumFlightProgress >= minimumFlightProgress
+                val shortProgress = maximumFlightProgress >= minimumShortFlightProgress
+                val requiredAbsence = when {
+                    normalProgress -> minimumRestartAbsenceMs
+                    shortProgress -> minimumShortRestartAbsenceMs
+                    else -> Long.MAX_VALUE
+                }
+
+                if (requiredAbsence != Long.MAX_VALUE) {
+                    val previousPlaneFrameAt = resultBridgeLastPlaneFrameAtMs
+                    resultBridgePlaneFrames = if (
+                        previousPlaneFrameAt == 0L ||
+                        nowElapsedMs <= previousPlaneFrameAt ||
+                        nowElapsedMs - previousPlaneFrameAt > 750L
+                    ) 1 else resultBridgePlaneFrames + 1
+                    resultBridgeLastPlaneFrameAtMs = nowElapsedMs
+
+                    val liveOcrIsFresh = resultBridgeLastLiveTextAtMs > 0L &&
+                        nowWallMs >= resultBridgeLastLiveTextAtMs &&
+                        nowWallMs - resultBridgeLastLiveTextAtMs <= maximumTextAgeMs
+                    if (
+                        nowElapsedMs >= planeMissingSinceMs &&
+                        nowElapsedMs - planeMissingSinceMs >= requiredAbsence &&
+                        resultBridgePlaneFrames >= requiredRestartCandidateFrames &&
+                        resultBridgeLiveTextSamples >= requiredBetReadyTextSamples &&
+                        liveOcrIsFresh
+                    ) {
+                        return true
+                    }
+                }
+                // Keep the previous round's absence clock alive while the
+                // result-to-live bridge is being verified. Do not let an aircraft
+                // already far along its path silently cancel the round boundary.
+                return false
+            }
             // Keep the preceding flight's absence clock and last aircraft position
             // until a possible new aircraft survives the restart gate.
             if (restartCandidateFrames > 0) {
@@ -335,6 +420,13 @@ internal class IndicatorRoundEndDetector(
 
         return distanceFromOpening <= maximumRestartCandidateOpeningDistance &&
             movementSinceCandidate <= maximumRestartCandidateStepDistance
+    }
+
+    private fun resetResultBridgeCandidate() {
+        resultBridgeLiveTextSamples = 0
+        resultBridgeLastLiveTextAtMs = 0L
+        resultBridgePlaneFrames = 0
+        resultBridgeLastPlaneFrameAtMs = 0L
     }
 
     private fun clearRestartCandidate() {

@@ -265,11 +265,20 @@ private class AviatorReplayView(context: android.content.Context) : View(context
         text.color = Color.WHITE
         canvas.drawText("AVIATOR", w * 0.50f, h * 0.155f, text)
 
-        // Keep multiplier ink white in the synthetic replay so the red-component
-        // tracker follows the aircraft rather than classifying red digits as a plane.
-        val multiplierColor = Color.WHITE
+        // The controlled replay cue must exercise the same independent
+        // multiplier-appearance channel required by production scoring. A persistent
+        // cyan ink transition is OCR-readable but cannot be mistaken for the red
+        // aircraft component. The larger font-height shift makes the cue robust to
+        // OCR bounding-box quantisation on Android 8.1 and low capture cadence.
+        val multiplierCueActive = stage == Stage.FLIGHT && elapsed >= signalAtMs
+        val multiplierColor = if (multiplierCueActive) {
+            Color.rgb(70, 205, 255)
+        } else {
+            Color.WHITE
+        }
         text.color = multiplierColor
-        text.textSize = h * (0.075f + 0.020f * ramp)
+        val multiplierCueGrowth = if (multiplierCueActive) 0.055f * ramp else 0f
+        text.textSize = h * (0.075f + 0.020f * ramp + multiplierCueGrowth)
         canvas.drawText("1.00x", w * 0.50f, h * (0.285f - 0.012f * ramp), text)
 
         text.color = Color.WHITE

@@ -76,10 +76,10 @@ internal class AviatorSceneAppearanceTracker {
         val y1 = (frame.height * if (landscape) 0.70 else 0.58).toInt()
             .coerceIn(y0 + 1, frame.height)
 
-        // A fixed sampling grid keeps the work bounded on both a Tecno P703
+        // A compact fixed sampling grid keeps the work bounded on both a Tecno P703
         // portrait display and high-resolution desktop recordings in replay.
-        val columns = 32
-        val rows = 22
+        val columns = 24
+        val rows = 16
         var redCount = 0
         var blueCount = 0
         var purpleCount = 0

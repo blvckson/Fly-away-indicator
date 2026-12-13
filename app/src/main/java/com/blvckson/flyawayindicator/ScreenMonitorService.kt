@@ -344,7 +344,9 @@ class ScreenMonitorService : Service() {
         val multiplierBoundsFresh=textEvidence.multiplierPresent &&
             textEvidence.multiplierBounds?.isValid()==true &&
             textEvidence.observedAtMillis>0L &&
-            multiplierTextAgeMs in 0L..1_200L &&
+            // Keep the last valid multiplier box through brief OCR stalls on
+            // very short rounds; the screen/round gates below still reject result UI.
+            multiplierTextAgeMs in 0L..5_000L &&
             !textEvidence.endConfirmed &&
             !textEvidence.waitingForNextRoundPresent &&
             !textEvidence.winBannerPresent

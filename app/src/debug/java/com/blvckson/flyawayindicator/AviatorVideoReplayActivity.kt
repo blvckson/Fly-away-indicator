@@ -63,6 +63,11 @@ class AviatorVideoReplayActivity : Activity() {
         val trend: Double,
         val central: Double,
         val multiplierAppearance: Double,
+        val multiplierValue: Double,
+        val multiplierDelta: Double,
+        val multiplierGrowthPerSecond: Double,
+        val multiplierGrowthAcceleration: Double,
+        val multiplierReanchored: Boolean,
         val graphRedCoverage: Double,
         val graphRedExtent: Double,
         val graphRedVerticalCenter: Double,
@@ -151,6 +156,11 @@ class AviatorVideoReplayActivity : Activity() {
                     trend = source.getDoubleExtra("trend", 0.0),
                     central = source.getDoubleExtra("central", 0.0),
                     multiplierAppearance = source.getDoubleExtra("multiplierSignal", 0.0),
+                    multiplierValue = source.getDoubleExtra("multiplierValue", Double.NaN),
+                    multiplierDelta = source.getDoubleExtra("multiplierDelta", 0.0),
+                    multiplierGrowthPerSecond = source.getDoubleExtra("multiplierGrowthPerSecond", 0.0),
+                    multiplierGrowthAcceleration = source.getDoubleExtra("multiplierGrowthAcceleration", 0.0),
+                    multiplierReanchored = source.getBooleanExtra("multiplierReanchored", false),
                     graphRedCoverage = source.getDoubleExtra("graphRedCoverage", 0.0),
                     graphRedExtent = source.getDoubleExtra("graphRedExtent", 0.0),
                     graphRedVerticalCenter = source.getDoubleExtra("graphRedVerticalCenter", 0.0),
@@ -478,7 +488,9 @@ class AviatorVideoReplayActivity : Activity() {
         }
         out.append("\nvisual_sample,recording,video_ms,round_elapsed_ms,phase,visual_live," +
             "plane_present,plane_x_norm,plane_y_norm,aircraft_behaviour,movement,trend,central," +
-            "multiplier_appearance,graph_red_coverage,graph_red_extent,graph_red_vertical_center," +
+            "multiplier_appearance,multiplier_value,multiplier_delta,multiplier_growth_per_sec," +
+            "multiplier_growth_acceleration,multiplier_reanchored,graph_red_coverage,graph_red_extent," +
+            "graph_red_vertical_center,"
             "blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
             "luminance_spread,edge_activity,red_coverage_delta,red_extent_delta," +
             "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\n")
@@ -494,6 +506,11 @@ class AviatorVideoReplayActivity : Activity() {
                 .append(decimal(sample.trend)).append(',')
                 .append(decimal(sample.central)).append(',')
                 .append(decimal(sample.multiplierAppearance)).append(',')
+                .append(if (sample.multiplierValue.isFinite()) decimal(sample.multiplierValue) else "").append(',')
+                .append(decimal(sample.multiplierDelta)).append(',')
+                .append(decimal(sample.multiplierGrowthPerSecond)).append(',')
+                .append(decimal(sample.multiplierGrowthAcceleration)).append(',')
+                .append(sample.multiplierReanchored).append(',')
                 .append(decimal(sample.graphRedCoverage)).append(',')
                 .append(decimal(sample.graphRedExtent)).append(',')
                 .append(decimal(sample.graphRedVerticalCenter)).append(',')

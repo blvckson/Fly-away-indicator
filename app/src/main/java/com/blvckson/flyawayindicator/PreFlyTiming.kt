@@ -254,8 +254,15 @@ internal object PreFlyTiming {
     fun requiredConfirmations(
         frameDeltaMs: Long,
         independentSignals: Int,
-        longRound: Boolean = false
+        longRound: Boolean = false,
+        ultraShortRound: Boolean = false
     ): Int =
-        if (longRound) 2
-        else if (frameDeltaMs >= 90L || independentSignals >= 3) 2 else 3
+        when {
+            // Ultra-short eligibility already requires independent visual and
+            // behaviour corroboration. Two confirmations are enough; a third
+            // frame consumes too much of a 1.5-second flight.
+            longRound || ultraShortRound -> 2
+            frameDeltaMs >= 90L || independentSignals >= 3 -> 2
+            else -> 3
+        }
 }

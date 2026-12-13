@@ -150,7 +150,7 @@ internal object PreFlyTiming {
         // aircraft's own opening position.
         val beforeLongRound = roundElapsedMs < LONG_ROUND_THRESHOLD_MS
         val fastShortRoundEvidence = beforeLongRound &&
-            baselineSampleCount in 2..4 &&
+            baselineSampleCount >= 2 &&
             roundFrameCount >= 5 &&
             signals.trend >= 0.76 &&
             signals.central >= 0.13 &&

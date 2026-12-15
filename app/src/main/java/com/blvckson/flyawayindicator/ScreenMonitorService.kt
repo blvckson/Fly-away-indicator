@@ -701,6 +701,13 @@ class ScreenMonitorService : Service() {
             val baselineSampleCount=indicatorBaseline.size
             val baselineReady=indicatorFrames>=3 && baselineSampleCount>=2
 
+            // Time-aware smoothing gives slower frames more influence without
+            // imposing a separate fixed-duration confirmation window.
+            val smoothingAlpha=(1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/120.0))
+                .coerceIn(0.22,0.68)
+            indicatorPreScore=if(indicatorFrames==1) candidate
+                else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
+
             val scores=PreFlyTiming.signalScores(signals)
             lastIndicatorSignalReport=scores.diagnosticLine()
             // Measure actual aircraft travel from this round's first confirmed
@@ -744,20 +751,6 @@ class ScreenMonitorService : Service() {
                 (ultraShortPathReady || fastShortPathReady || normalPathReady || longPathReady)
             val useFastShortThresholds =
                 fastShortPathReady && !normalPathReady && !useUltraShortThresholds
-
-            // Keep established smoothing for ordinary rounds. Ultra-short eligibility
-            // is now known (including current-frame aircraft progress); after those
-            // gates, react faster to sustained corroborated evidence instead of
-            // averaging it over most of a 1.5-second flight.
-            val smoothingAlpha=if(useUltraShortThresholds){
-                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/55.0))
-                    .coerceIn(0.65,0.92)
-            }else{
-                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/120.0))
-                    .coerceIn(0.22,0.68)
-            }
-            indicatorPreScore=if(indicatorFrames==1) candidate
-                else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
 
             // The requested six checks are independent warning requirements:
             // visual trend, rise above the opening baseline, candidate score,
@@ -849,10 +842,7 @@ class ScreenMonitorService : Service() {
             }
             indicatorWasLongRound=isLongRound
             val requiredConfirmations=PreFlyTiming.requiredConfirmations(
-                frameDeltaMs,
-                independentSignals,
-                longRound=isLongRound,
-                ultraShortRound=useUltraShortThresholds
+                frameDeltaMs,independentSignals,longRound=isLongRound
             )
             indicatorPreHold=if(isLongRound)
                 PreFlyTiming.updatedLongRoundHold(indicatorPreHold,evidenceBuilding)

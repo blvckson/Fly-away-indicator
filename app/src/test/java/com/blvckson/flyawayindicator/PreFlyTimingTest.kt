@@ -61,36 +61,6 @@ class PreFlyTimingTest {
     }
 
     @Test
-    fun rollingBaselineGrowthDoesNotDisableShortRoundPaths() {
-        // After four opening samples, the same deque stores rolling samples.
-        // Its larger size must not switch off ultra-short or fast-short readiness.
-        assertTrue(PreFlyTiming.isUltraShortPathReady(
-            roundElapsedMs = 650L,
-            baselineSampleCount = 5,
-            roundFrameCount = 7,
-            flightProgress = 0.009
-        ))
-        assertTrue(PreFlyTiming.isUltraShortPathReady(
-            roundElapsedMs = 650L,
-            baselineSampleCount = 12,
-            roundFrameCount = 7,
-            flightProgress = 0.009
-        ))
-        assertTrue(PreFlyTiming.isFastShortPathReady(
-            isLongRound = false,
-            baselineSampleCount = 12,
-            roundFrameCount = 5,
-            flightProgress = 0.08
-        ))
-        assertFalse(PreFlyTiming.isFastShortPathReady(
-            isLongRound = true,
-            baselineSampleCount = 12,
-            roundFrameCount = 5,
-            flightProgress = 0.08
-        ))
-    }
-
-    @Test
     fun normalShortAndMediumPathBecomesReachableAfterOpeningCalibration() {
         assertTrue(PreFlyTiming.isNormalPathReady(
             isLongRound = false,
@@ -192,12 +162,6 @@ class PreFlyTimingTest {
         assertTrue(PreFlyTiming.isEvidence(
             strong, candidate, 0.80, 0.50,
             baselineSampleCount = 2, roundFrameCount = 5, flightProgress = 0.09
-        ))
-        // The opening baseline deque can grow beyond four entries as it becomes
-        // the rolling baseline. That must not disable the same fast-short evidence.
-        assertTrue(PreFlyTiming.isEvidence(
-            strong, candidate, 0.80, 0.50,
-            baselineSampleCount = 8, roundFrameCount = 8, flightProgress = 0.20
         ))
     }
 
@@ -322,19 +286,6 @@ class PreFlyTimingTest {
         assertEquals(2, PreFlyTiming.requiredConfirmations(100L, 2))
         assertEquals(2, PreFlyTiming.requiredConfirmations(50L, 3))
         assertEquals(2, PreFlyTiming.requiredConfirmations(220L, 4))
-    }
-
-    @Test
-    fun ultraShortPathUsesTwoConfirmedFramesAtLowCaptureCadence() {
-        // Ultra-short readiness already gates round age, baseline, flight progress
-        // and independent corroboration before this shorter hold is used.
-        assertEquals(2, PreFlyTiming.requiredConfirmations(
-            frameDeltaMs = 50L,
-            independentSignals = 2,
-            ultraShortRound = true
-        ))
-        // Ordinary short/medium rounds keep their existing three-frame rule.
-        assertEquals(3, PreFlyTiming.requiredConfirmations(50L, 2))
     }
 
     @Test

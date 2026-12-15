@@ -490,17 +490,17 @@ class IndicatorWarningReplayTest {
                         "roundTrace=${diagnostics.filter { it.contains("round=true") }.takeLast(45).joinToString(" | ")}",
                     measuredSignalDelay <= 4_000L
                 )
-                // A 1.5-second flight has a very small timing budget. Require
-                // a real positive lead, while recording the measured lead rather
-                // than pretending this synthetic replay proves a useful real-game
-                // prediction window. Longer profiles retain the 500ms minimum.
+                // The 1.5-second replay is a demanding latency check. Require
+                // a measurable 200ms UI lead. This validates response to an injected
+                // test cue only, not a naturally occurring game cue.
                 val minimumWarningLeadMs =
-                    if (roundCase.durationMs <= 1_500L) 100L else 500L
+                    if (roundCase.durationMs <= 1_500L) 200L else 500L
                 assertTrue(
-                    "${roundCase.name}: RED did not precede the replayed fly-away by " +
-                        "${minimumWarningLeadMs}ms. lead=${warningLeadTime}ms; " +
+                    "${roundCase.name}: the visible RED state did not precede the replayed fly-away by " +
+                        "${minimumWarningLeadMs}ms. visibleLead=${uiWarningLeadTime}ms; " +
+                        "captureLead=${warningLeadTime}ms; " +
                         "roundTrace=${diagnostics.filter { it.contains("round=true") }.takeLast(45).joinToString(" | ")}",
-                    warningLeadTime >= minimumWarningLeadMs
+                    uiWarningLeadTime >= minimumWarningLeadMs
                 )
                 assertTrue(
                     "${roundCase.name}: the overlay UI update was delayed after the warning decision. " +

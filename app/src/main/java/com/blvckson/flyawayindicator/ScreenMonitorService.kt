@@ -662,7 +662,19 @@ class ScreenMonitorService : Service() {
             val elapsedSincePrevious=if(indicatorLastFrameAtMs==0L) 50L
                 else (frameTimeMs-indicatorLastFrameAtMs).coerceAtLeast(1L)
             if(indicatorLastFrameAtMs>0L && elapsedSincePrevious>700L){
-                indicatorPreHold=0
+                // A brief processing delay is not a new round and must not wipe
+                // every confirmation. Decay the hold using the same bounded
+                // continuity window used after a visual reacquisition.
+                if(elapsedSincePrevious>1_500L){
+                    indicatorPreHold=0
+                    indicatorPreScore=0.0
+                    indicatorChanges.clear()
+                }else{
+                    indicatorPreHold=(
+                        indicatorPreHold -
+                            indicatorEvidenceContinuity.holdDecayStepsForGap(elapsedSincePrevious)
+                    ).coerceAtLeast(0)
+                }
             }
             val frameDeltaMs=elapsedSincePrevious.coerceIn(16L,500L)
             indicatorLastFrameAtMs=frameTimeMs
@@ -700,13 +712,6 @@ class ScreenMonitorService : Service() {
             }
             val baselineSampleCount=indicatorBaseline.size
             val baselineReady=indicatorFrames>=3 && baselineSampleCount>=2
-
-            // Time-aware smoothing gives slower frames more influence without
-            // imposing a separate fixed-duration confirmation window.
-            val smoothingAlpha=(1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/120.0))
-                .coerceIn(0.22,0.68)
-            indicatorPreScore=if(indicatorFrames==1) candidate
-                else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
 
             val scores=PreFlyTiming.signalScores(signals)
             lastIndicatorSignalReport=scores.diagnosticLine()
@@ -751,6 +756,20 @@ class ScreenMonitorService : Service() {
                 (ultraShortPathReady || fastShortPathReady || normalPathReady || longPathReady)
             val useFastShortThresholds =
                 fastShortPathReady && !normalPathReady && !useUltraShortThresholds
+
+            // Keep established smoothing for ordinary rounds. Ultra-short eligibility
+            // is now known (including current-frame aircraft progress); after those
+            // gates, react faster to sustained corroborated evidence instead of
+            // averaging it over most of a 1.5-second flight.
+            val smoothingAlpha=if(useUltraShortThresholds){
+                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/55.0))
+                    .coerceIn(0.65,0.92)
+            }else{
+                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/120.0))
+                    .coerceIn(0.22,0.68)
+            }
+            indicatorPreScore=if(indicatorFrames==1) candidate
+                else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
 
             // The requested six checks are independent warning requirements:
             // visual trend, rise above the opening baseline, candidate score,
@@ -842,7 +861,10 @@ class ScreenMonitorService : Service() {
             }
             indicatorWasLongRound=isLongRound
             val requiredConfirmations=PreFlyTiming.requiredConfirmations(
-                frameDeltaMs,independentSignals,longRound=isLongRound
+                frameDeltaMs,
+                independentSignals,
+                longRound=isLongRound,
+                ultraShortRound=useUltraShortThresholds
             )
             indicatorPreHold=if(isLongRound)
                 PreFlyTiming.updatedLongRoundHold(indicatorPreHold,evidenceBuilding)
@@ -1261,20 +1283,13 @@ class ScreenMonitorService : Service() {
         }
     }
 
-    private fun buildOverlayText(status:String,pre:Boolean):String {
-        val marker=when(indicatorPhaseMachine.phase){
-            IndicatorPhase.BLACK -> "● ⚫ "
-            IndicatorPhase.GREEN -> "● 🟢 "
-            IndicatorPhase.RED -> "● 🔴 "
+    private fun buildOverlayText(status:String,pre:Boolean):String =
+        // Compact status only; detailed visual diagnostics stay out of the live game.
+        when(indicatorPhaseMachine.phase){
+            IndicatorPhase.BLACK -> "● WAITING"
+            IndicatorPhase.GREEN -> "● MONITORING"
+            IndicatorPhase.RED -> "● WARNING"
         }
-        if(!overlayExpanded) return marker+status+"\nTap to expand · pinch to resize"
-        val history=overlayEvents.toList().takeLast(5).joinToString("\n")
-        val current=if(history.isBlank()) "Waiting for game screen confirmation" else history
-        val recordingLine=if(recording) "Recorder: ON · Round $round · Frames $roundFrames" else "Recorder: OFF"
-        val multiplier=if(endingMultiplier.isBlank()) "Final multiplier: reading / not confirmed" else "Final multiplier: $endingMultiplier"
-        val analysis=if(status.contains("ANALYSIS PENDING")) "Analysis: queued" else if(status.contains("analysis complete",true) || status.contains("SAVED",true)) "Analysis: processing / saved" else "Analysis: waiting for round end"
-        return "$marker$status\n$recordingLine\n$multiplier\n$analysis\n— Live visual observations (descriptive, not prediction) —\n$lastVisualObservationReport\n— Recent activity (oldest → newest) —\n$current\nDrag to move · tap to collapse · pinch to resize"
-    }
 
     private fun updateLivePreview(frame:Bitmap){
         // The preview is optional. Do not resize captured frames while the overlay
@@ -1305,35 +1320,31 @@ class ScreenMonitorService : Service() {
         val titleBar=LinearLayout(this)
         titleBar.orientation=LinearLayout.HORIZONTAL
         titleBar.gravity=Gravity.CENTER_VERTICAL
-        val title=TextView(this)
-        title.text="Fly Away Indicator"
-        title.textSize=14f
-        title.setTextColor(0xFFFFFFFF.toInt())
-        title.setPadding(10,6,10,6)
-        title.layoutParams=LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f)
+        val label=TextView(this)
+        label.text="● WAITING"
+        label.textSize=overlayTextSize
+        label.setSingleLine(true)
+        label.setTextColor(0xFFFFFFFF.toInt())
+        label.setPadding(10,7,10,7)
+        label.layoutParams=LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f)
         val close=TextView(this)
         close.text="✕"
-        close.textSize=22f
+        close.textSize=18f
         close.gravity=Gravity.CENTER
         close.setTextColor(0xFFFFFFFF.toInt())
         close.contentDescription="Hide floating display"
-        close.setPadding(14,5,14,5)
+        close.setPadding(12,4,12,4)
         close.isClickable=true
         close.isFocusable=true
-        titleBar.addView(title)
+        titleBar.addView(label)
         titleBar.addView(close)
         val image=ImageView(this)
         image.scaleType=ImageView.ScaleType.FIT_CENTER
         image.setBackgroundColor(0xFF101010.toInt())
         image.layoutParams=LinearLayout.LayoutParams(previewWidth,previewHeight)
-        val label=TextView(this)
-        label.text="● WAITING FOR GAME SCREEN\nLIVE CAPTURE PREVIEW — waiting for first frame\nDrag to move · tap to hide/show preview · pinch to resize"
-        label.textSize=overlayTextSize
-        label.setTextColor(0xFFFFFFFF.toInt())
-        label.setPadding(10,8,10,8)
+        image.visibility=android.view.View.GONE
         panel.addView(titleBar)
         panel.addView(image)
-        panel.addView(label)
         val lp=WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT)
         lp.gravity=Gravity.TOP or Gravity.START
         lp.x=overlayPrefs.getInt("x",24).coerceAtLeast(0)
@@ -1390,8 +1401,8 @@ class ScreenMonitorService : Service() {
                     val visible=image.visibility==android.view.View.VISIBLE
                     image.visibility=if(visible) android.view.View.GONE else android.view.View.VISIBLE
                     previewVisible=!visible
-                    label.text=buildOverlayText(if(recording) "RECORDING ROUND $round" else "WAITING FOR GAME SCREEN",indicatorPreDetected)
-                    if(!visible) label.text=label.text.toString()+"\nLive preview: actual captured screen"
+                    // Tap toggles an optional preview; the default chip remains one line.
+                    label.text=buildOverlayText(lastPublishedStatus,lastPublishedPre)
                 }
                 overlayPrefs.edit().putInt("x",lp.x).putInt("y",lp.y).apply()
                 pinchStartDistance=0f
@@ -1403,7 +1414,7 @@ class ScreenMonitorService : Service() {
         overlayContainer=panel
         overlay=label
         preview=image
-        previewVisible=true
+        previewVisible=false
         previewWidth=overlayPrefs.getInt("preview_width",previewWidth).coerceIn(120,420)
         previewHeight=overlayPrefs.getInt("preview_height",previewHeight).coerceIn(180,760)
         image.layoutParams=LinearLayout.LayoutParams(previewWidth,previewHeight)

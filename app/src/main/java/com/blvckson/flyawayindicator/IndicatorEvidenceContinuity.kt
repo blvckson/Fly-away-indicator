@@ -16,7 +16,7 @@ internal data class IndicatorEvidenceRecovery(
 internal class IndicatorEvidenceContinuity(
     private val maximumRetainedGapMs: Long = 1_500L,
     private val scoreDecayTimeConstantMs: Long = 900L,
-    private val holdDecayIntervalMs: Long = 350L
+    private val holdDecayIntervalMs: Long = 1_000L
 ) {
     private var missingSinceMs: Long? = null
 
@@ -32,6 +32,16 @@ internal class IndicatorEvidenceContinuity(
         if (current == null || nowMs < current) missingSinceMs = nowMs
     }
 
+    /**
+     * A missed processing interval decays one confirmation per second. This
+     * prevents one delayed capture from wiping a medium/long round's whole hold.
+     */
+    fun holdDecayStepsForGap(gapMs: Long): Int {
+        if (gapMs <= 0L) return 0
+        return ((gapMs + holdDecayIntervalMs - 1L) / holdDecayIntervalMs)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
     /** Returns a bounded recovery decision once stable live evidence returns. */
     @Synchronized
     fun recover(nowMs: Long): IndicatorEvidenceRecovery? {
@@ -41,8 +51,7 @@ internal class IndicatorEvidenceContinuity(
         val reset = gap > maximumRetainedGapMs
         val retention = exp(-gap.toDouble() / scoreDecayTimeConstantMs)
             .coerceIn(0.0, 1.0)
-        val holdDecay = (gap / holdDecayIntervalMs).toInt()
-            .coerceAtLeast(0)
+        val holdDecay = holdDecayStepsForGap(gap)
         return IndicatorEvidenceRecovery(
             gapMs = gap,
             shouldResetTemporalEvidence = reset,

@@ -44,10 +44,7 @@ internal object PreFlyTiming {
         flightProgress: Double
     ): Boolean =
         roundElapsedMs in 350L..ULTRA_SHORT_WINDOW_MS &&
-            // The same deque becomes a rolling baseline after its opening
-            // samples. Its size can therefore exceed the opening target during
-            // a live round; a larger history must not disable the ultra-short path.
-            baselineSampleCount >= 2 &&
+            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
             roundFrameCount >= 4 &&
             flightProgress >= 0.005
 
@@ -58,9 +55,7 @@ internal object PreFlyTiming {
         flightProgress: Double
     ): Boolean =
         !isLongRound &&
-            // Rolling baseline history may exceed the opening sample target.
-            // Eligibility depends on having a usable baseline, not its current size.
-            baselineSampleCount >= 2 &&
+            baselineSampleCount in 2..OPENING_BASELINE_SAMPLE_TARGET &&
             roundFrameCount >= 5 &&
             flightProgress >= 0.08
 
@@ -150,7 +145,7 @@ internal object PreFlyTiming {
         // aircraft's own opening position.
         val beforeLongRound = roundElapsedMs < LONG_ROUND_THRESHOLD_MS
         val fastShortRoundEvidence = beforeLongRound &&
-            baselineSampleCount >= 2 &&
+            baselineSampleCount in 2..4 &&
             roundFrameCount >= 5 &&
             signals.trend >= 0.76 &&
             signals.central >= 0.13 &&
@@ -259,15 +254,8 @@ internal object PreFlyTiming {
     fun requiredConfirmations(
         frameDeltaMs: Long,
         independentSignals: Int,
-        longRound: Boolean = false,
-        ultraShortRound: Boolean = false
+        longRound: Boolean = false
     ): Int =
-        when {
-            // Ultra-short eligibility already requires independent visual and
-            // behaviour corroboration. Two confirmations are enough; a third
-            // frame consumes too much of a 1.5-second flight.
-            longRound || ultraShortRound -> 2
-            frameDeltaMs >= 90L || independentSignals >= 3 -> 2
-            else -> 3
-        }
+        if (longRound) 2
+        else if (frameDeltaMs >= 90L || independentSignals >= 3) 2 else 3
 }

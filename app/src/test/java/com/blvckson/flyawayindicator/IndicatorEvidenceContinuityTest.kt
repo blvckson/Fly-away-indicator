@@ -38,6 +38,16 @@ class IndicatorEvidenceContinuityTest {
     }
 
     @Test
+    fun delayedFrameDecaysOneConfirmationInsteadOfErasingTheHold() {
+        val continuity = IndicatorEvidenceContinuity()
+        assertEquals(1, continuity.holdDecayStepsForGap(600L))
+        assertEquals(1, continuity.holdDecayStepsForGap(700L))
+        assertEquals(1, continuity.holdDecayStepsForGap(1_000L))
+        assertEquals(2, continuity.holdDecayStepsForGap(1_001L))
+        assertEquals(2, continuity.holdDecayStepsForGap(1_500L))
+    }
+
+    @Test
     fun longDropoutStartsANewTemporalEvidenceEpoch() {
         val continuity = IndicatorEvidenceContinuity()
         continuity.markMissing(5_000L)
@@ -48,6 +58,7 @@ class IndicatorEvidenceContinuityTest {
         assertEquals(1_501L, actual.gapMs)
         assertTrue(actual.shouldResetTemporalEvidence)
         assertEquals(0.0, actual.scoreRetention, 0.0)
+        assertEquals(Int.MAX_VALUE, actual.holdDecaySteps)
     }
 
     @Test

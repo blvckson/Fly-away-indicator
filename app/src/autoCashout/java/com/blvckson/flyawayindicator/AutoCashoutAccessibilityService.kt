@@ -33,6 +33,7 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
 
     private var receiverRegistered = false
     private var lastTriggerElapsedMs = Long.MIN_VALUE
+    private var lastHandledRoundGeneration = Long.MIN_VALUE
 
     private val triggerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -46,6 +47,12 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
             val roundGeneration = intent.getLongExtra(
                 AutoCashoutContract.EXTRA_ROUND_GENERATION, -1L
             )
+            // A duplicate warning broadcast must never submit a second cash-out
+            // for the same flight, even if it carries a newer frame timestamp.
+            if (roundGeneration >= 0L) {
+                if (roundGeneration <= lastHandledRoundGeneration) return
+                lastHandledRoundGeneration = roundGeneration
+            }
             handleCashOutTrigger(roundGeneration)
         }
     }
@@ -112,8 +119,6 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
             return
         }
 
-        val targetBounds = Rect()
-        target.getBoundsInScreen(targetBounds)
         val clickableTarget = try {
             findClickableAncestor(target)
         } finally {
@@ -126,9 +131,11 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
         }
 
         try {
+            val clickableBounds = Rect()
+            clickableTarget.getBoundsInScreen(clickableBounds)
             if (!clickableTarget.isEnabled ||
-                targetBounds.width() < 2 ||
-                targetBounds.height() < 2
+                clickableBounds.width() < 2 ||
+                clickableBounds.height() < 2
             ) {
                 publishStatus("CASH OUT control is disabled or has no usable bounds. No tap sent.")
                 return
@@ -140,7 +147,7 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
                 return
             }
 
-            dispatchSingleTap(targetBounds, roundGeneration)
+            dispatchSingleTap(clickableBounds, roundGeneration)
         } finally {
             clickableTarget.recycle()
         }

@@ -11,11 +11,13 @@ The repository builds two APKs from the same shared indicator implementation:
 
 The indicator code, warning lifecycle, screen capture and detector are shared by both editions. The auto-cash-out edition has a separate Android application ID, so it can be installed alongside the standard edition.
 
-## Replay your real Aviator recordings
+## Real Aviator video emulator
 
-The debug APK includes **More → Replay real Aviator video**. Start the screen monitor first, open the replay tool, then select one or more original MP4 recordings in the Android file picker. Selected recordings play sequentially on the device display, so the normal MediaProjection, OCR and visual-analysis pipeline observes the actual video frames. The replay report combines all selected clips and records warning timestamps, sampled visual signals, and manually marked **FLEW AWAY** times. Pause when the result appears and press **MARK FLY-AWAY** before continuing.
+The debug APK contains a real-video emulator at **More → Real Aviator video emulator**. It plays the three original MP4 recordings supplied for this project in sequence, at normal speed, with their original audio. It does not draw synthetic Aviator rounds. Because the recordings are too large to bundle into the APK, download the separate **REAL-AVIATOR-VIDEO-PACK.zip** and press **IMPORT REAL VIDEO PACK** in the emulator once. The app copies the MP4s into its private storage, saves the queue, and automatically restores them on later launches. **REPLAY ALL** restarts the full set. Individual video files can also be selected with **SELECT VIDEOS**.
 
-The recordings are selected from device storage; they are not embedded in the APK or uploaded into GitHub Actions. The automated Android 8.1 instrumentation replay remains a separate synthetic test fixture. It checks the monitor pipeline and state lifecycle, but it is not evidence that the detector predicts real rounds accurately. The real-recording replay is the appropriate way to compare warning timing against these user-provided clips.
+Start the screen monitor before opening the emulator. The selected recording is rendered on the device display so the normal MediaProjection, OCR and visual-analysis pipeline observes the actual video frames. Pause on a visible FLEW AWAY result and use **MARK FLY-AWAY** to timestamp the end for comparison with captured RED warnings. The combined CSV report records warning timestamps and sampled visual signals. Real-video playback makes these recordings the test input; it does not itself prove that a warning was predicted accurately or that an automated cash-out was accepted by a game server.
+
+The automated Android 8.1 instrumentation replay remains a separate synthetic test fixture. It checks monitor state transitions and runtime wiring only; it is not a substitute for the three original real recordings.
 
 ## Auto Cash-Out safeguards
 

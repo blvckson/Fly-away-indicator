@@ -119,7 +119,7 @@ class AviatorVideoReplayActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val state = intent?.getStringExtra(ScreenMonitorService.EXTRA_STATUS).orEmpty()
             if (state == RED_STATUS) {
-                if (!redLatched && videoStarted) {
+                if (!seeking && !redLatched && videoStarted) {
                     val eventElapsed = intent?.getLongExtra(
                         ScreenMonitorService.EXTRA_EVENT_ELAPSED_MS, 0L
                     ) ?: 0L
@@ -143,7 +143,7 @@ class AviatorVideoReplayActivity : Activity() {
 
     private val debugFrameReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (!videoStarted || !videoReady || !video.isPlaying) return
+            if (!videoStarted || !videoReady || !video.isPlaying || seeking) return
             val source = intent ?: return
             val capturedAt = source.getLongExtra("debugFrameElapsedMs", 0L)
             if (capturedAt <= 0L) return
@@ -269,8 +269,20 @@ class AviatorVideoReplayActivity : Activity() {
                         video.seekTo((video.duration.toLong() * progress / 1000L).toInt())
                     }
                 }
-                override fun onStartTrackingTouch(bar: SeekBar?) { seeking = true }
-                override fun onStopTrackingTouch(bar: SeekBar?) { seeking = false }
+                override fun onStartTrackingTouch(bar: SeekBar?) {
+                    seeking = true
+                    handler.removeCallbacks(playbackTicker)
+                    playbackAnchors.clear()
+                    lastVisualVideoMs = Long.MIN_VALUE
+                }
+                override fun onStopTrackingTouch(bar: SeekBar?) {
+                    seeking = false
+                    playbackAnchors.clear()
+                    lastVisualVideoMs = Long.MIN_VALUE
+                    // Re-anchor after the platform seek completes so warning and
+                    // visual-sample timestamps stay aligned with the source video.
+                    if (videoReady && video.isPlaying) handler.postDelayed(playbackTicker, 120L)
+                }
             })
         }
 
@@ -513,6 +525,8 @@ class AviatorVideoReplayActivity : Activity() {
         val medianLead = if (leads.isEmpty()) null else leads.sorted()[leads.size / 2]
         val sampleCount = reports.sumOf { it.visualSamples.size }
         val clipProgress = if (clipQueue.isEmpty()) "" else " · clips ${reports.size}/${clipQueue.size}    private fun exportReport() {
+        if (videoReady && video.isPlaying) video.pause()
+        handler.removeCallbacks(playbackTicker)
         val reports = reportsForExport()
         val hasData = reports.any {
             it.redPositions.isNotEmpty() || it.endPositions.isNotEmpty() || it.visualSamples.isNotEmpty()

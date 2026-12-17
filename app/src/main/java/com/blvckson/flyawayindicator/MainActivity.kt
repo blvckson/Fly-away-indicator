@@ -126,7 +126,7 @@ class MainActivity : Activity() {
     }
 
     private fun isAutoCashoutAccessibilityEnabled():Boolean{
-        val expected=ComponentName(packageName, "$packageName.AutoCashoutAccessibilityService")
+        val expected=ComponentName(packageName, "com.blvckson.flyawayindicator.AutoCashoutAccessibilityService")
         val enabled=Settings.Secure.getString(
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false

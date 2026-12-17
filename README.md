@@ -11,12 +11,18 @@ The repository builds two APKs from the same shared indicator implementation:
 
 The indicator code, warning lifecycle, screen capture and detector are shared by both editions. The auto-cash-out edition has a separate Android application ID, so it can be installed alongside the standard edition.
 
+## Replay your real Aviator recordings
+
+The debug APK includes **More → Replay real Aviator video**. Start the screen monitor first, open the replay tool, then select one or more original MP4 recordings in the Android file picker. Selected recordings play sequentially on the device display, so the normal MediaProjection, OCR and visual-analysis pipeline observes the actual video frames. The replay report combines all selected clips and records warning timestamps, sampled visual signals, and manually marked **FLEW AWAY** times. Pause when the result appears and press **MARK FLY-AWAY** before continuing.
+
+The recordings are selected from device storage; they are not embedded in the APK or uploaded into GitHub Actions. The automated Android 8.1 instrumentation replay remains a separate synthetic test fixture. It checks the monitor pipeline and state lifecycle, but it is not evidence that the detector predicts real rounds accurately. The real-recording replay is the appropriate way to compare warning timing against these user-provided clips.
+
 ## Auto Cash-Out safeguards
 
 - Automatic cash-out is **off by default** and must be explicitly armed in the app.
 - The user must also enable the Android Accessibility service for the auto edition.
 - The controller responds only to the indicator's one-shot GREEN → RED warning event.
-- It searches the active app's accessibility tree for a visible, enabled control labelled **CASH OUT** (including a cash-out label with a numeric multiplier/amount).
+- It searches the active app's accessibility tree for a visible, enabled control labelled **CASH OUT**, including amount labels such as **CASH OUT 35.70 INR**.
 - It never targets bet controls and has no blind-coordinate fallback. If Android does not expose a suitable CASH OUT control, it reports that no tap was sent.
 - A successful Android click/gesture submission does not prove the game server accepted the cash-out. Network delay, game state and UI implementation remain outside the app's control.
 

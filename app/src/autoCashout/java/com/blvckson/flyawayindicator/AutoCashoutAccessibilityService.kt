@@ -50,8 +50,8 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
             // A duplicate warning broadcast must never submit a second cash-out
             // for the same flight, even if it carries a newer frame timestamp.
             if (roundGeneration >= 0L) {
-                if (roundGeneration <= lastHandledRoundGeneration) return
-                lastHandledRoundGeneration = roundGeneration
+                if (roundGeneration <= lastHandledRoundToken) return
+                lastHandledRoundToken = roundGeneration
             }
             handleCashOutTrigger(roundGeneration)
         }

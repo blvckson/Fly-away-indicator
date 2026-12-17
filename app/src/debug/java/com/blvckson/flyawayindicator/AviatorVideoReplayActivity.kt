@@ -41,6 +41,15 @@ class AviatorVideoReplayActivity : Activity() {
         private const val PICK_VIDEO = 7101
         private const val CREATE_REPORT = 7102
         private const val RED_STATUS = "PRE-FLY-AWAY DETECTED"
+
+        const val EXTRA_TEST_VIDEO_PATH = "real_video_test_path"
+        const val EXTRA_TEST_REPORT_PATH = "real_video_test_report_path"
+        const val EXTRA_TEST_FLYAWAY_POSITIONS_MS = "real_video_test_flyaway_positions_ms"
+        const val ACTION_TEST_REPLAY_EVENT = "com.blvckson.flyawayindicator.REAL_VIDEO_REPLAY_EVENT"
+        const val EXTRA_TEST_REPLAY_STATE = "real_video_replay_state"
+        const val EXTRA_TEST_REPLAY_NAME = "real_video_replay_name"
+        const val EXTRA_TEST_REPLAY_DETAIL = "real_video_replay_detail"
+        const val EXTRA_TEST_REPLAY_DURATION_MS = "real_video_replay_duration_ms"
     }
 
     private data class PlaybackAnchor(val elapsedMs: Long, val videoMs: Long)
@@ -103,6 +112,7 @@ class AviatorVideoReplayActivity : Activity() {
     private var registered = false
     private var recordingName = "aviator-recording.mp4"
     private var pendingCsv = ""
+    private var automatedReportPath: String? = null
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -216,6 +226,30 @@ class AviatorVideoReplayActivity : Activity() {
         hideIndicatorOverlayForCleanReplay()
         statusText.text =
             "Start the monitor first. Select a recording, then play it at normal speed."
+
+        // Instrumentation-only entry point: the video is still rendered in this
+        // Activity and observed by the normal MediaProjection/ImageReader pipeline.
+        val automatedVideoPath = intent?.getStringExtra(EXTRA_TEST_VIDEO_PATH)
+        if (!automatedVideoPath.isNullOrBlank()) {
+            val testVideo = java.io.File(automatedVideoPath)
+            automatedReportPath = intent.getStringExtra(EXTRA_TEST_REPORT_PATH)
+            recordingName = testVideo.name
+            redPositions.clear()
+            visualSamples.clear()
+            endPositions.clear()
+            intent.getLongArrayExtra(EXTRA_TEST_FLYAWAY_POSITIONS_MS)
+                ?.forEach { endPositions.add(it.coerceAtLeast(0L)) }
+            lastVisualVideoMs = Long.MIN_VALUE
+            playbackAnchors.clear()
+            if (testVideo.isFile && testVideo.length() > 0L) {
+                statusText.text = "Loading real recording ${testVideo.name}…"
+                video.setVideoPath(testVideo.absolutePath)
+            } else {
+                val message = "Real-video fixture is missing or empty: ${testVideo.absolutePath}"
+                statusText.text = message
+                publishAutomatedReplayEvent("ERROR", message)
+            }
+        }
     }
 
     private fun buildInterface() {
@@ -300,14 +334,38 @@ class AviatorVideoReplayActivity : Activity() {
             handler.removeCallbacks(playbackTicker)
             handler.post(playbackTicker)
             scheduleHideControls()
+            publishAutomatedReplayEvent("STARTED", "durationMs=${video.duration}", video.duration.toLong())
         }
         video.setOnCompletionListener {
             handler.removeCallbacks(playbackTicker)
             statusText.text = "Playback finished. Export the timing report."
+            val reportPath = automatedReportPath
+            if (!reportPath.isNullOrBlank()) {
+                try {
+                    val report = java.io.File(reportPath)
+                    report.parentFile?.mkdirs()
+                    report.writeText(buildCsv())
+                    publishAutomatedReplayEvent(
+                        "COMPLETED",
+                        "report=${report.absolutePath}; redEvents=${redPositions.size}; " +
+                            "flyawayMarkers=${endPositions.size}; visualSamples=${visualSamples.size}",
+                        video.duration.toLong()
+                    )
+                } catch (failure: Throwable) {
+                    publishAutomatedReplayEvent(
+                        "ERROR",
+                        "Could not write automated replay report: ${failure.javaClass.simpleName}: ${failure.message}"
+                    )
+                }
+            } else {
+                publishAutomatedReplayEvent("COMPLETED", "Playback finished without an automated report path.")
+            }
             showControls()
         }
         video.setOnErrorListener { _, what, extra ->
-            statusText.text = "Video playback error ($what/$extra). Try another MP4."
+            val message = "Video playback error ($what/$extra). Try another MP4."
+            statusText.text = message
+            publishAutomatedReplayEvent("ERROR", message)
             showControls()
             true
         }
@@ -572,6 +630,21 @@ class AviatorVideoReplayActivity : Activity() {
         startService(
             Intent(this, ScreenMonitorService::class.java)
                 .setAction(ScreenMonitorService.ACTION_SHOW_OVERLAY)
+        )
+    }
+
+    private fun publishAutomatedReplayEvent(
+        state: String,
+        detail: String,
+        durationMs: Long = 0L
+    ) {
+        sendBroadcast(
+            Intent(ACTION_TEST_REPLAY_EVENT)
+                .setPackage(packageName)
+                .putExtra(EXTRA_TEST_REPLAY_STATE, state)
+                .putExtra(EXTRA_TEST_REPLAY_NAME, recordingName)
+                .putExtra(EXTRA_TEST_REPLAY_DETAIL, detail)
+                .putExtra(EXTRA_TEST_REPLAY_DURATION_MS, durationMs)
         )
     }
 

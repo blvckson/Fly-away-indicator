@@ -33,7 +33,7 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
 
     private var receiverRegistered = false
     private var lastTriggerElapsedMs = Long.MIN_VALUE
-    private var lastHandledRoundGeneration = Long.MIN_VALUE
+    private var lastHandledRoundToken = Long.MIN_VALUE
 
     private val triggerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -45,7 +45,7 @@ class AutoCashoutAccessibilityService : AccessibilityService() {
             if (triggerAt <= lastTriggerElapsedMs) return
             lastTriggerElapsedMs = triggerAt
             val roundGeneration = intent.getLongExtra(
-                AutoCashoutContract.EXTRA_ROUND_GENERATION, -1L
+                AutoCashoutContract.EXTRA_ROUND_TOKEN, -1L
             )
             // A duplicate warning broadcast must never submit a second cash-out
             // for the same flight, even if it carries a newer frame timestamp.

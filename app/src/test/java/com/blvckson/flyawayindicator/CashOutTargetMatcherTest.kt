@@ -10,7 +10,7 @@ class CashOutTargetMatcherTest {
         assertTrue(CashOutTargetMatcher.matches("Cash out 1.25x"))
         assertTrue(CashOutTargetMatcher.matches("cash-out 2.00"))
         assertTrue(CashOutTargetMatcher.matches("CASH OUT 35.70 INR"))
-        assertTrue(CashOutTargetMatcher.matches("Cash Out\\n35.70 INR"))
+        assertTrue(CashOutTargetMatcher.matches("Cash Out\n35.70 INR"))
         assertTrue(CashOutTargetMatcher.matches("CASH OUT ₹35.70"))
         assertTrue(CashOutTargetMatcher.matches("Cashout"))
     }

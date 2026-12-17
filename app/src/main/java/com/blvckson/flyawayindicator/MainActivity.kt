@@ -64,7 +64,7 @@ class MainActivity : Activity() {
             popup.menu.add(0, MENU_AUTO_CASHOUT_SETTINGS, 0, "Auto Cash-Out settings")
         }
         if (isDebugBuild) {
-            popup.menu.add(0, MENU_REAL_VIDEO_REPLAY, 100, "Replay real Aviator video")
+            popup.menu.add(0, MENU_REAL_VIDEO_REPLAY, 100, "Real Aviator video emulator")
         }
         popup.setOnMenuItemClickListener{item:MenuItem->
             when(item.itemId){

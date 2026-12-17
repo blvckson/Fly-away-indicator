@@ -23,6 +23,9 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.VideoView
+import java.io.BufferedOutputStream
+import java.io.File
+import java.util.zip.ZipInputStream
 import java.util.ArrayDeque
 import java.util.Locale
 import kotlin.math.abs
@@ -40,6 +43,8 @@ class AviatorVideoReplayActivity : Activity() {
     companion object {
         private const val PICK_VIDEO = 7101
         private const val CREATE_REPORT = 7102
+        private const val PICK_VIDEO_PACK = 7103
+        private const val MAX_VIDEO_PACK_BYTES = 250L * 1024L * 1024L
         private const val RED_STATUS = "PRE-FLY-AWAY DETECTED"
     }
 
@@ -104,6 +109,9 @@ class AviatorVideoReplayActivity : Activity() {
     private val endPositions = mutableListOf<Long>()
     private val visualSamples = mutableListOf<VisualSample>()
     private val clipQueue = mutableListOf<ClipInput>()
+    private val clipPreferences by lazy {
+        getSharedPreferences("real_aviator_video_emulator", MODE_PRIVATE)
+    }
     private val completedReports = mutableListOf<ClipReport>()
     private var currentClipIndex = -1
     private var lastVisualVideoMs = Long.MIN_VALUE
@@ -226,7 +234,8 @@ class AviatorVideoReplayActivity : Activity() {
         buildInterface()
         hideIndicatorOverlayForCleanReplay()
         statusText.text =
-            "Start the monitor first. Select a recording, then play it at normal speed."
+            "Real-recording emulator. Import the supplied video pack once; it will be saved for later replays."
+        restoreSavedClipQueue()
     }
 
     private fun buildInterface() {
@@ -292,7 +301,7 @@ class AviatorVideoReplayActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, dp(34)
         ))
         controls.addView(buttonRow(
-            makeButton("OPEN VIDEOS") { openVideoPicker() },
+            makeButton("IMPORT REAL VIDEO PACK") { openVideoPackPicker() },
             makeButton("PLAY / PAUSE") { togglePlayback() }
         ))
         controls.addView(buttonRow(
@@ -404,6 +413,121 @@ class AviatorVideoReplayActivity : Activity() {
             reports.add(snapshotCurrentClip())
         }
         return reports.sortedBy { it.clipIndex }
+    }
+
+    private fun openVideoPackPicker() {
+        if (videoReady && video.isPlaying) video.pause()
+        handler.removeCallbacks(playbackTicker)
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivityForResult(intent, PICK_VIDEO_PACK)
+    }
+
+    private fun restoreSavedClipQueue() {
+        val count = clipPreferences.getInt("clip_count", 0)
+        if (count <= 0) return
+        val restored = mutableListOf<ClipInput>()
+        for (index in 0 until count) {
+            val uriText = clipPreferences.getString("clip_uri_$index", null) ?: continue
+            val name = clipPreferences.getString("clip_name_$index", "aviator-recording.mp4")
+                ?: "aviator-recording.mp4"
+            val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: continue
+            val available = when (uri.scheme) {
+                "file" -> runCatching { File(uri.path.orEmpty()).let { it.isFile && it.length() > 0L } }
+                    .getOrDefault(false)
+                else -> runCatching { contentResolver.openInputStream(uri)?.use { true } ?: false }
+                    .getOrDefault(false)
+            }
+            if (available) restored.add(ClipInput(uri, name))
+        }
+        if (restored.isEmpty()) {
+            statusText.text = "Saved video files are no longer available. Import the real-video pack again."
+            return
+        }
+        clipQueue.clear()
+        clipQueue.addAll(restored)
+        currentClipIndex = 0
+        statusText.text = "Restored \${restored.size} saved real recordings. Starting the video emulator…"
+        handler.post { playClip(0) }
+    }
+
+    private fun saveClipQueue() {
+        val previousCount = clipPreferences.getInt("clip_count", 0)
+        val editor = clipPreferences.edit().putInt("clip_count", clipQueue.size)
+        clipQueue.forEachIndexed { index, clip ->
+            editor.putString("clip_uri_$index", clip.uri.toString())
+            editor.putString("clip_name_$index", clip.displayName)
+        }
+        for (index in clipQueue.size until previousCount) {
+            editor.remove("clip_uri_$index")
+            editor.remove("clip_name_$index")
+        }
+        editor.apply()
+    }
+
+    private fun importVideoPack(uri: Uri) {
+        statusText.text = "Importing the three original Aviator recordings…"
+        Thread {
+            val result = runCatching {
+                val targetDirectory = File(filesDir, "real_aviator_videos").apply {
+                    if (!exists() && !mkdirs()) error("Could not create the local video folder.")
+                }
+                targetDirectory.listFiles()?.forEach { file -> if (file.isFile) file.delete() }
+                val imported = mutableListOf<ClipInput>()
+                var totalBytes = 0L
+                contentResolver.openInputStream(uri)?.use { input ->
+                    ZipInputStream(input.buffered()).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory && entry.name.lowercase(Locale.US).endsWith(".mp4")) {
+                                val originalName = entry.name.substringAfterLast('/')
+                                    .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                                    .ifBlank { "aviator-recording-\${imported.size + 1}.mp4" }
+                                val destination = File(targetDirectory, "\${imported.size + 1}_$originalName")
+                                var entryBytes = 0L
+                                BufferedOutputStream(destination.outputStream()).use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val read = zip.read(buffer)
+                                        if (read < 0) break
+                                        entryBytes += read
+                                        totalBytes += read
+                                        require(totalBytes <= MAX_VIDEO_PACK_BYTES) {
+                                            "Video pack exceeds the 250 MB safety limit."
+                                        }
+                                        output.write(buffer, 0, read)
+                                    }
+                                }
+                                if (entryBytes > 0L) {
+                                    imported.add(ClipInput(Uri.fromFile(destination), originalName))
+                                } else destination.delete()
+                            }
+                            zip.closeEntry()
+                            entry = zip.nextEntry
+                        }
+                    }
+                } ?: error("Could not read the selected ZIP file.")
+                require(imported.isNotEmpty()) { "No MP4 recordings were found inside the selected ZIP." }
+                imported
+            }
+            runOnUiThread {
+                result.onSuccess { imported ->
+                    clipQueue.clear()
+                    clipQueue.addAll(imported)
+                    completedReports.clear()
+                    saveClipQueue()
+                    statusText.text = "Imported and saved \${imported.size} original recordings. Playing them in sequence."
+                    playClip(0)
+                }.onFailure { failure ->
+                    statusText.text = "Video pack import failed: \${failure.message ?: failure.javaClass.simpleName}"
+                    showControls()
+                }
+            }
+        }.start()
     }
 
     private fun openVideoPicker() {
@@ -713,6 +837,9 @@ class AviatorVideoReplayActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
+            PICK_VIDEO_PACK -> {
+                importVideoPack(data.data ?: return)
+            }
             PICK_VIDEO -> {
                 val selectedUris = mutableListOf<Uri>()
                 val selection = data.clipData
@@ -740,6 +867,7 @@ class AviatorVideoReplayActivity : Activity() {
                 clipQueue.clear()
                 clipQueue.addAll(newQueue)
                 completedReports.clear()
+                saveClipQueue()
                 currentClipIndex = 0
                 playClip(0)
             }

@@ -524,7 +524,17 @@ class AviatorVideoReplayActivity : Activity() {
         val leads = rows.mapNotNull { row -> row.redMs?.let { row.endMs - it } }
         val medianLead = if (leads.isEmpty()) null else leads.sorted()[leads.size / 2]
         val sampleCount = reports.sumOf { it.visualSamples.size }
-        val clipProgress = if (clipQueue.isEmpty()) "" else " · clips ${reports.size}/${clipQueue.size}    private fun exportReport() {
+        val clipProgress = if (clipQueue.isEmpty()) "" else " · clips ${reports.size}/${clipQueue.size}"
+        summaryText.text = String.format(
+            Locale.US,
+            "Ends marked: %d · RED before end: %d · missed: %d · extra RED: %d · visual samples: %d%s%s",
+            rows.size, covered, missed, extras, sampleCount,
+            medianLead?.let { " · median lead: ${it}ms" } ?: "",
+            clipProgress
+        )
+    }
+
+    private fun exportReport() {
         if (videoReady && video.isPlaying) video.pause()
         handler.removeCallbacks(playbackTicker)
         val reports = reportsForExport()
@@ -548,7 +558,7 @@ class AviatorVideoReplayActivity : Activity() {
     private fun buildCsv(): String {
         val reports = reportsForExport()
         val out = StringBuilder()
-        out.append("recording,round,flyaway_ms,red_ms,warning_lead_ms,result,extra_reds\n")
+        out.append("recording,round,flyaway_ms,red_ms,warning_lead_ms,result,extra_reds\\n")
         for (report in reports) {
             for (row in calculateResults(report.redPositions, report.endPositions)) {
                 val lead = row.redMs?.let { row.endMs - it }
@@ -558,27 +568,27 @@ class AviatorVideoReplayActivity : Activity() {
                     .append(row.redMs ?: "").append(',')
                     .append(lead ?: "").append(',')
                     .append(if (row.redMs == null) "MISSED" else "RED_BEFORE_END").append(',')
-                    .append(row.extraReds).append('\n')
+                    .append(row.extraReds).append('\\n')
             }
         }
-        out.append("\nraw_event,recording,event,position_ms\n")
+        out.append("\\nraw_event,recording,event,position_ms\\n")
         for (report in reports) {
             report.redPositions.sorted().forEachIndexed { index, value ->
                 out.append(index + 1).append(',').append(csv(report.recordingName))
-                    .append(",RED,").append(value).append('\n')
+                    .append(",RED,").append(value).append('\\n')
             }
             report.endPositions.sorted().forEachIndexed { index, value ->
                 out.append(index + 1).append(',').append(csv(report.recordingName))
-                    .append(",FLYAWAY,").append(value).append('\n')
+                    .append(",FLYAWAY,").append(value).append('\\n')
             }
         }
-        out.append("\nvisual_sample,recording,video_ms,round_elapsed_ms,phase,visual_live," +
+        out.append("\\nvisual_sample,recording,video_ms,round_elapsed_ms,phase,visual_live," +
             "plane_present,plane_x_norm,plane_y_norm,aircraft_behaviour,movement,trend,central," +
             "multiplier_appearance,multiplier_value,multiplier_delta,multiplier_growth_per_sec," +
             "multiplier_growth_acceleration,multiplier_reanchored,graph_red_coverage,graph_red_extent," +
             "graph_red_vertical_center,blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
             "luminance_spread,edge_activity,red_coverage_delta,red_extent_delta," +
-            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\n")
+            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\\n")
         for (report in reports) {
             report.visualSamples.sortedBy { it.videoMs }.forEach { sample ->
                 out.append("SAMPLE,").append(csv(report.recordingName)).append(',')
@@ -611,7 +621,7 @@ class AviatorVideoReplayActivity : Activity() {
                     .append(decimal(sample.glowCoverageDelta)).append(',')
                     .append(decimal(sample.luminanceDelta)).append(',')
                     .append(decimal(sample.edgeActivityDelta)).append(',')
-                    .append(csv(sample.uiVisualState)).append('\n')
+                    .append(csv(sample.uiVisualState)).append('\\n')
             }
         }
         return out.toString()

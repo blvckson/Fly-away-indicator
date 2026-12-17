@@ -906,8 +906,8 @@ class ScreenMonitorService : Service() {
                         sendBroadcast(
                             Intent(AutoCashoutContract.ACTION_TRIGGER)
                                 .setPackage(packageName)
-                                .putExtra(AutoCashoutContract.EXTRA_ROUND_GENERATION,
-                                    indicatorPhaseMachine.roundStartGeneration)
+                                .putExtra(AutoCashoutContract.EXTRA_ROUND_TOKEN,
+                                    indicatorRoundStartedAtMs)
                                 .putExtra(AutoCashoutContract.EXTRA_TRIGGER_ELAPSED_MS, phaseNowMs)
                         )
                     }

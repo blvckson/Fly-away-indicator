@@ -302,11 +302,15 @@ class AviatorVideoReplayActivity : Activity() {
         ))
         controls.addView(buttonRow(
             makeButton("IMPORT REAL VIDEO PACK") { openVideoPackPicker() },
-            makeButton("PLAY / PAUSE") { togglePlayback() }
+            makeButton("REPLAY ALL") { restartAllClips() }
         ))
         controls.addView(buttonRow(
-            makeButton("MARK FLY-AWAY") { markFlyAway() },
-            makeButton("EXPORT CSV") { exportReport() }
+            makeButton("PLAY / PAUSE") { togglePlayback() },
+            makeButton("MARK FLY-AWAY") { markFlyAway() }
+        ))
+        controls.addView(buttonRow(
+            makeButton("EXPORT CSV") { exportReport() },
+            makeButton("SELECT VIDEOS") { openVideoPicker() }
         ))
         root.addView(
             controls,
@@ -320,7 +324,7 @@ class AviatorVideoReplayActivity : Activity() {
 
         video.setOnPreparedListener { player: MediaPlayer ->
             player.isLooping = false
-            player.setVolume(0f, 0f)
+            player.setVolume(1f, 1f)
             videoReady = true
             videoStarted = true
             redLatched = false
@@ -451,7 +455,7 @@ class AviatorVideoReplayActivity : Activity() {
         clipQueue.clear()
         clipQueue.addAll(restored)
         currentClipIndex = 0
-        statusText.text = "Restored \${restored.size} saved real recordings. Starting the video emulator…"
+        statusText.text = "Restored ${restored.size} saved real recordings. Starting the video emulator…"
         handler.post { playClip(0) }
     }
 
@@ -486,8 +490,8 @@ class AviatorVideoReplayActivity : Activity() {
                             if (!entry.isDirectory && entry.name.lowercase(Locale.US).endsWith(".mp4")) {
                                 val originalName = entry.name.substringAfterLast('/')
                                     .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-                                    .ifBlank { "aviator-recording-\${imported.size + 1}.mp4" }
-                                val destination = File(targetDirectory, "\${imported.size + 1}_$originalName")
+                                    .ifBlank { "aviator-recording-${imported.size + 1}.mp4" }
+                                val destination = File(targetDirectory, "${imported.size + 1}_$originalName")
                                 var entryBytes = 0L
                                 BufferedOutputStream(destination.outputStream()).use { output ->
                                     val buffer = ByteArray(64 * 1024)
@@ -520,10 +524,10 @@ class AviatorVideoReplayActivity : Activity() {
                     clipQueue.addAll(imported)
                     completedReports.clear()
                     saveClipQueue()
-                    statusText.text = "Imported and saved \${imported.size} original recordings. Playing them in sequence."
+                    statusText.text = "Imported and saved ${imported.size} original recordings. Playing them in sequence."
                     playClip(0)
                 }.onFailure { failure ->
-                    statusText.text = "Video pack import failed: \${failure.message ?: failure.javaClass.simpleName}"
+                    statusText.text = "Video pack import failed: ${failure.message ?: failure.javaClass.simpleName}"
                     showControls()
                 }
             }
@@ -545,10 +549,23 @@ class AviatorVideoReplayActivity : Activity() {
         startActivityForResult(intent, PICK_VIDEO)
     }
 
+    private fun restartAllClips() {
+        if (clipQueue.isEmpty()) {
+            openVideoPackPicker()
+            return
+        }
+        completedReports.clear()
+        playClip(0)
+    }
+
     private fun togglePlayback() {
         if (!videoReady) {
-            statusText.text = "Select an MP4 recording first."
-            showControls()
+            if (clipQueue.isNotEmpty()) {
+                restartAllClips()
+            } else {
+                statusText.text = "Import the real Aviator video pack first."
+                showControls()
+            }
             return
         }
         if (video.isPlaying) {

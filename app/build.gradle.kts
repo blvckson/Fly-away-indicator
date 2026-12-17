@@ -13,6 +13,22 @@ android {
     }
     compileOptions { sourceCompatibility=JavaVersion.VERSION_1_8; targetCompatibility=JavaVersion.VERSION_1_8 }
     kotlinOptions { jvmTarget="1.8" }
+
+    buildFeatures { buildConfig = true }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("standard") {
+            dimension = "edition"
+            buildConfigField("boolean", "AUTO_CASHOUT_EDITION", "false")
+        }
+        create("autoCashout") {
+            dimension = "edition"
+            applicationIdSuffix = ".autocashout"
+            versionNameSuffix = "-auto-cashout"
+            buildConfigField("boolean", "AUTO_CASHOUT_EDITION", "true")
+        }
+    }
 }
 
 dependencies {

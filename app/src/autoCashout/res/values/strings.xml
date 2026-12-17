@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_cashout_accessibility_description">Responds to the indicator warning by activating only a visible, enabled CASH OUT control.</string>
+</resources>

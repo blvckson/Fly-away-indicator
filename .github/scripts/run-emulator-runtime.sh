@@ -27,8 +27,9 @@ run_gradle_with_retry() {
 
 # Install both APKs first; appops cannot target a package before Android
 # has registered its UID on the emulator.
-run_gradle_with_retry installDebug installDebugAndroidTest
+run_gradle_with_retry installStandardDebug installStandardDebugAndroidTest installAutoCashoutDebug
 adb shell pm path com.blvckson.flyawayindicator
+adb shell pm path com.blvckson.flyawayindicator.autocashout
 adb shell pm path com.blvckson.flyawayindicator.test
 adb shell appops set com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW allow
 adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
@@ -38,7 +39,7 @@ adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 mkdir -p app/build/reports/androidTests/connected app/build/reports/aviator-timing
 adb logcat -c || true
 set +e
-run_gradle_with_retry connectedDebugAndroidTest -x installDebug -x installDebugAndroidTest
+run_gradle_with_retry connectedStandardDebugAndroidTest -x installStandardDebug -x installStandardDebugAndroidTest
 test_result=$?
 set -e
 

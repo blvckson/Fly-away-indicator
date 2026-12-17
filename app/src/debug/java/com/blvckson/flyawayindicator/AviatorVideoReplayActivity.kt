@@ -44,6 +44,14 @@ class AviatorVideoReplayActivity : Activity() {
     }
 
     private data class PlaybackAnchor(val elapsedMs: Long, val videoMs: Long)
+    private data class ClipInput(val uri: Uri, val displayName: String)
+    private data class ClipReport(
+        val clipIndex: Int,
+        val recordingName: String,
+        val redPositions: List<Long>,
+        val endPositions: List<Long>,
+        val visualSamples: List<VisualSample>
+    )
     private data class RoundResult(
         val index: Int,
         val endMs: Long,
@@ -95,6 +103,9 @@ class AviatorVideoReplayActivity : Activity() {
     private val redPositions = mutableListOf<Long>()
     private val endPositions = mutableListOf<Long>()
     private val visualSamples = mutableListOf<VisualSample>()
+    private val clipQueue = mutableListOf<ClipInput>()
+    private val completedReports = mutableListOf<ClipReport>()
+    private var currentClipIndex = -1
     private var lastVisualVideoMs = Long.MIN_VALUE
     private var videoReady = false
     private var videoStarted = false
@@ -269,7 +280,7 @@ class AviatorVideoReplayActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, dp(34)
         ))
         controls.addView(buttonRow(
-            makeButton("OPEN VIDEO") { openVideoPicker() },
+            makeButton("OPEN VIDEOS") { openVideoPicker() },
             makeButton("PLAY / PAUSE") { togglePlayback() }
         ))
         controls.addView(buttonRow(
@@ -295,7 +306,7 @@ class AviatorVideoReplayActivity : Activity() {
             playbackAnchors.clear()
             video.start()
             statusText.text =
-                "$recordingName · normal-speed replay · pause on FLEW AWAY, then mark it."
+                "Recording ${currentClipIndex + 1}/${clipQueue.size}: $recordingName · normal speed · pause on FLEW AWAY, then mark it."
             updateSummary(null)
             handler.removeCallbacks(playbackTicker)
             handler.post(playbackTicker)
@@ -303,8 +314,18 @@ class AviatorVideoReplayActivity : Activity() {
         }
         video.setOnCompletionListener {
             handler.removeCallbacks(playbackTicker)
-            statusText.text = "Playback finished. Export the timing report."
-            showControls()
+            saveCurrentClipReport()
+            if (currentClipIndex in 0 until clipQueue.lastIndex) {
+                statusText.text = "Finished $recordingName. Loading the next real recording…"
+                playClip(currentClipIndex + 1)
+            } else {
+                videoReady = false
+                videoStarted = false
+                redLatched = false
+                statusText.text = "All ${clipQueue.size} selected real recordings have been replayed. Export the combined timing report."
+                updateSummary(null)
+                showControls()
+            }
         }
         video.setOnErrorListener { _, what, extra ->
             statusText.text = "Video playback error ($what/$extra). Try another MP4."
@@ -331,10 +352,55 @@ class AviatorVideoReplayActivity : Activity() {
             addView(right, LinearLayout.LayoutParams(0, dp(46), 1f))
         }
 
+    private fun playClip(index: Int) {
+        if (index !in clipQueue.indices) return
+        currentClipIndex = index
+        val clip = clipQueue[index]
+        recordingName = clip.displayName
+        videoReady = false
+        videoStarted = false
+        redLatched = false
+        redPositions.clear()
+        endPositions.clear()
+        visualSamples.clear()
+        lastVisualVideoMs = Long.MIN_VALUE
+        playbackAnchors.clear()
+        handler.removeCallbacks(playbackTicker)
+        statusText.text = "Loading real recording ${index + 1}/${clipQueue.size}: $recordingName…"
+        updateSummary(null)
+        video.setVideoURI(clip.uri)
+    }
+
+    private fun snapshotCurrentClip(): ClipReport = ClipReport(
+        clipIndex = currentClipIndex,
+        recordingName = recordingName,
+        redPositions = redPositions.toList(),
+        endPositions = endPositions.toList(),
+        visualSamples = visualSamples.toList()
+    )
+
+    private fun saveCurrentClipReport() {
+        if (currentClipIndex !in clipQueue.indices) return
+        completedReports.removeAll { it.clipIndex == currentClipIndex }
+        completedReports.add(snapshotCurrentClip())
+    }
+
+    private fun reportsForExport(): List<ClipReport> {
+        val reports = completedReports.toMutableList()
+        if (videoStarted && currentClipIndex in clipQueue.indices) {
+            reports.removeAll { it.clipIndex == currentClipIndex }
+            reports.add(snapshotCurrentClip())
+        }
+        return reports.sortedBy { it.clipIndex }
+    }
+
     private fun openVideoPicker() {
+        if (videoReady && video.isPlaying) video.pause()
+        handler.removeCallbacks(playbackTicker)
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "video/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -412,13 +478,16 @@ class AviatorVideoReplayActivity : Activity() {
             ).toInt().coerceIn(0, 1000)
     }
 
-    private fun calculateResults(): List<RoundResult> {
-        val reds = redPositions.sorted()
-        val ends = endPositions.sorted()
+    private fun calculateResults(
+        reds: List<Long> = redPositions,
+        ends: List<Long> = endPositions
+    ): List<RoundResult> {
+        val sortedReds = reds.sorted()
+        val sortedEnds = ends.sorted()
         val used = mutableSetOf<Int>()
         var previousEnd = -1L
-        return ends.mapIndexed { index, end ->
-            val candidates = reds.withIndex().filter {
+        return sortedEnds.mapIndexed { index, end ->
+            val candidates = sortedReds.withIndex().filter {
                 it.index !in used && it.value > previousEnd && it.value <= end
             }
             val selected = candidates.firstOrNull()
@@ -435,24 +504,20 @@ class AviatorVideoReplayActivity : Activity() {
 
     private fun updateSummary(message: String?) {
         if (message != null) statusText.text = message
-        val results = calculateResults()
-        val covered = results.count { it.redMs != null }
-        val missed = results.size - covered
-        val extras = results.sumOf { it.extraReds }
-        val leads = results.mapNotNull { row ->
-            row.redMs?.let { row.endMs - it }
-        }
+        val reports = reportsForExport()
+        val rows = reports.flatMap { calculateResults(it.redPositions, it.endPositions) }
+        val covered = rows.count { it.redMs != null }
+        val missed = rows.size - covered
+        val extras = rows.sumOf { it.extraReds }
+        val leads = rows.mapNotNull { row -> row.redMs?.let { row.endMs - it } }
         val medianLead = if (leads.isEmpty()) null else leads.sorted()[leads.size / 2]
-        summaryText.text = String.format(
-            Locale.US,
-            "Ends marked: %d · RED before end: %d · missed: %d · extra RED: %d · visual samples: %d%s",
-            results.size, covered, missed, extras, visualSamples.size,
-            medianLead?.let { " · median lead: ${it}ms" } ?: ""
-        )
-    }
-
-    private fun exportReport() {
-        if (endPositions.isEmpty() && redPositions.isEmpty() && visualSamples.isEmpty()) {
+        val sampleCount = reports.sumOf { it.visualSamples.size }
+        val clipProgress = if (clipQueue.isEmpty()) "" else " · clips ${reports.size}/${clipQueue.size}    private fun exportReport() {
+        val reports = reportsForExport()
+        val hasData = reports.any {
+            it.redPositions.isNotEmpty() || it.endPositions.isNotEmpty() || it.visualSamples.isNotEmpty()
+        }
+        if (!hasData) {
             statusText.text = "No RED events, fly-away marks or visual samples to export yet."
             showControls()
             return
@@ -461,71 +526,79 @@ class AviatorVideoReplayActivity : Activity() {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "text/csv"
-            putExtra(Intent.EXTRA_TITLE, "aviator-replay-timing.csv")
+            putExtra(Intent.EXTRA_TITLE, "aviator-real-video-replay-timing.csv")
         }
         startActivityForResult(intent, CREATE_REPORT)
     }
 
     private fun buildCsv(): String {
+        val reports = reportsForExport()
         val out = StringBuilder()
-        out.append("recording,round,flyaway_ms,red_ms,warning_lead_ms,result,extra_reds\n")
-        for (row in calculateResults()) {
-            val lead = row.redMs?.let { row.endMs - it }
-            out.append(csv(recordingName)).append(',')
-                .append(row.index).append(',')
-                .append(row.endMs).append(',')
-                .append(row.redMs ?: "").append(',')
-                .append(lead ?: "").append(',')
-                .append(if (row.redMs == null) "MISSED" else "RED_BEFORE_END").append(',')
-                .append(row.extraReds).append('\n')
+        out.append("recording,round,flyaway_ms,red_ms,warning_lead_ms,result,extra_reds\\n")
+        for (report in reports) {
+            for (row in calculateResults(report.redPositions, report.endPositions)) {
+                val lead = row.redMs?.let { row.endMs - it }
+                out.append(csv(report.recordingName)).append(',')
+                    .append(row.index).append(',')
+                    .append(row.endMs).append(',')
+                    .append(row.redMs ?: "").append(',')
+                    .append(lead ?: "").append(',')
+                    .append(if (row.redMs == null) "MISSED" else "RED_BEFORE_END").append(',')
+                    .append(row.extraReds).append('\\n')
+            }
         }
-        out.append("\nraw_event,event,position_ms\n")
-        redPositions.sorted().forEachIndexed { index, value ->
-            out.append(index + 1).append(",RED,").append(value).append('\n')
+        out.append("\\nraw_event,recording,event,position_ms\\n")
+        for (report in reports) {
+            report.redPositions.sorted().forEachIndexed { index, value ->
+                out.append(index + 1).append(',').append(csv(report.recordingName))
+                    .append(",RED,").append(value).append('\\n')
+            }
+            report.endPositions.sorted().forEachIndexed { index, value ->
+                out.append(index + 1).append(',').append(csv(report.recordingName))
+                    .append(",FLYAWAY,").append(value).append('\\n')
+            }
         }
-        endPositions.sorted().forEachIndexed { index, value ->
-            out.append(index + 1).append(",FLYAWAY,").append(value).append('\n')
-        }
-        out.append("\nvisual_sample,recording,video_ms,round_elapsed_ms,phase,visual_live," +
+        out.append("\\nvisual_sample,recording,video_ms,round_elapsed_ms,phase,visual_live," +
             "plane_present,plane_x_norm,plane_y_norm,aircraft_behaviour,movement,trend,central," +
             "multiplier_appearance,multiplier_value,multiplier_delta,multiplier_growth_per_sec," +
             "multiplier_growth_acceleration,multiplier_reanchored,graph_red_coverage,graph_red_extent," +
-            "graph_red_vertical_center," +
-            "blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
+            "graph_red_vertical_center,blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
             "luminance_spread,edge_activity,red_coverage_delta,red_extent_delta," +
-            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\n")
-        visualSamples.sortedBy { it.videoMs }.forEach { sample ->
-            out.append("SAMPLE,").append(csv(recordingName)).append(',')
-                .append(sample.videoMs).append(',').append(sample.roundElapsedMs).append(',')
-                .append(csv(sample.phase)).append(',').append(sample.visualLive).append(',')
-                .append(sample.planePresent).append(',')
-                .append(if (sample.planeX.isFinite()) decimal(sample.planeX) else "").append(',')
-                .append(if (sample.planeY.isFinite()) decimal(sample.planeY) else "").append(',')
-                .append(decimal(sample.aircraftBehaviour)).append(',')
-                .append(decimal(sample.movement)).append(',')
-                .append(decimal(sample.trend)).append(',')
-                .append(decimal(sample.central)).append(',')
-                .append(decimal(sample.multiplierAppearance)).append(',')
-                .append(if (sample.multiplierValue.isFinite()) decimal(sample.multiplierValue) else "").append(',')
-                .append(decimal(sample.multiplierDelta)).append(',')
-                .append(decimal(sample.multiplierGrowthPerSecond)).append(',')
-                .append(decimal(sample.multiplierGrowthAcceleration)).append(',')
-                .append(sample.multiplierReanchored).append(',')
-                .append(decimal(sample.graphRedCoverage)).append(',')
-                .append(decimal(sample.graphRedExtent)).append(',')
-                .append(decimal(sample.graphRedVerticalCenter)).append(',')
-                .append(decimal(sample.blueGlowCoverage)).append(',')
-                .append(decimal(sample.purpleGlowCoverage)).append(',')
-                .append(decimal(sample.brightCoverage)).append(',')
-                .append(decimal(sample.meanLuminance)).append(',')
-                .append(decimal(sample.luminanceSpread)).append(',')
-                .append(decimal(sample.edgeActivity)).append(',')
-                .append(decimal(sample.redCoverageDelta)).append(',')
-                .append(decimal(sample.redExtentDelta)).append(',')
-                .append(decimal(sample.glowCoverageDelta)).append(',')
-                .append(decimal(sample.luminanceDelta)).append(',')
-                .append(decimal(sample.edgeActivityDelta)).append(',')
-                .append(csv(sample.uiVisualState)).append('\n')
+            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\\n")
+        for (report in reports) {
+            report.visualSamples.sortedBy { it.videoMs }.forEach { sample ->
+                out.append("SAMPLE,").append(csv(report.recordingName)).append(',')
+                    .append(sample.videoMs).append(',').append(sample.roundElapsedMs).append(',')
+                    .append(csv(sample.phase)).append(',').append(sample.visualLive).append(',')
+                    .append(sample.planePresent).append(',')
+                    .append(if (sample.planeX.isFinite()) decimal(sample.planeX) else "").append(',')
+                    .append(if (sample.planeY.isFinite()) decimal(sample.planeY) else "").append(',')
+                    .append(decimal(sample.aircraftBehaviour)).append(',')
+                    .append(decimal(sample.movement)).append(',')
+                    .append(decimal(sample.trend)).append(',')
+                    .append(decimal(sample.central)).append(',')
+                    .append(decimal(sample.multiplierAppearance)).append(',')
+                    .append(if (sample.multiplierValue.isFinite()) decimal(sample.multiplierValue) else "").append(',')
+                    .append(decimal(sample.multiplierDelta)).append(',')
+                    .append(decimal(sample.multiplierGrowthPerSecond)).append(',')
+                    .append(decimal(sample.multiplierGrowthAcceleration)).append(',')
+                    .append(sample.multiplierReanchored).append(',')
+                    .append(decimal(sample.graphRedCoverage)).append(',')
+                    .append(decimal(sample.graphRedExtent)).append(',')
+                    .append(decimal(sample.graphRedVerticalCenter)).append(',')
+                    .append(decimal(sample.blueGlowCoverage)).append(',')
+                    .append(decimal(sample.purpleGlowCoverage)).append(',')
+                    .append(decimal(sample.brightCoverage)).append(',')
+                    .append(decimal(sample.meanLuminance)).append(',')
+                    .append(decimal(sample.luminanceSpread)).append(',')
+                    .append(decimal(sample.edgeActivity)).append(',')
+                    .append(decimal(sample.redCoverageDelta)).append(',')
+                    .append(decimal(sample.redExtentDelta)).append(',')
+                    .append(decimal(sample.glowCoverageDelta)).append(',')
+                    .append(decimal(sample.luminanceDelta)).append(',')
+                    .append(decimal(sample.edgeActivityDelta)).append(',')
+                    .append(csv(sample.uiVisualState)).append('\\n')
+            }
         }
         return out.toString()
     }
@@ -614,34 +687,45 @@ class AviatorVideoReplayActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data?.data == null) return
-        val uri = data.data!!
+        if (resultCode != RESULT_OK || data == null) return
         when (requestCode) {
             PICK_VIDEO -> {
-                try {
-                    contentResolver.takePersistableUriPermission(
-                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (_: SecurityException) {}
-                recordingName = queryDisplayName(uri) ?: "aviator-recording.mp4"
-                videoReady = false
-                videoStarted = false
-                redLatched = false
-                redPositions.clear()
-                endPositions.clear()
-                visualSamples.clear()
-                lastVisualVideoMs = Long.MIN_VALUE
-                playbackAnchors.clear()
-                updateSummary(null)
-                statusText.text = "Loading $recordingName…"
-                video.setVideoURI(uri)
+                val selectedUris = mutableListOf<Uri>()
+                val selection = data.clipData
+                if (selection != null) {
+                    for (index in 0 until selection.itemCount) {
+                        selectedUris.add(selection.getItemAt(index).uri)
+                    }
+                } else {
+                    data.data?.let { selectedUris.add(it) }
+                }
+                val uniqueUris = selectedUris.distinctBy { it.toString() }
+                if (uniqueUris.isEmpty()) {
+                    statusText.text = "No video recordings were selected."
+                    showControls()
+                    return
+                }
+                val newQueue = uniqueUris.map { uri ->
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: SecurityException) {}
+                    ClipInput(uri, queryDisplayName(uri) ?: "aviator-recording.mp4")
+                }
+                clipQueue.clear()
+                clipQueue.addAll(newQueue)
+                completedReports.clear()
+                currentClipIndex = 0
+                playClip(0)
             }
             CREATE_REPORT -> {
+                val uri = data.data ?: return
                 try {
                     contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
                         it.write(pendingCsv)
                     }
-                    statusText.text = "Timing and visual-observation report exported."
+                    statusText.text = "Combined real-video timing and visual-observation report exported."
                 } catch (failure: Exception) {
                     statusText.text = "Could not export report: ${failure.javaClass.simpleName}"
                 }

@@ -1,0 +1,230 @@
+package com.blvckson.flyawayindicator
+
+import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Runs actual user-supplied Aviator recordings through the real Android display-capture
+ * path: VideoView -> displayed emulator frame -> MediaProjection/ImageReader ->
+ * ScreenMonitorService -> existing OCR/visual detector.
+ *
+ * This test measures the current detector without changing its thresholds.
+ * Fly-away markers are manually observed annotations, not generated outcomes.
+ */
+@RunWith(AndroidJUnit4::class)
+class RealAviatorVideoReplayTest {
+
+    private data class Fixture(
+        val asset: String,
+        val sourceStartMs: Long,
+        val markersMs: LongArray,
+        val layout: String
+    )
+
+    private data class ReplayEvent(
+        val state: String,
+        val name: String,
+        val detail: String,
+        val durationMs: Long
+    )
+
+    @Test
+    fun uploadedRealAviatorVideosRunThroughTheLiveMonitorAndExportTimingTelemetry() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val target = instrumentation.targetContext
+        val device = UiDevice.getInstance(instrumentation)
+
+        assertTrue(
+            "Overlay permission missing for ${target.packageName}",
+            OverlayPermissionChecker.canDraw(target)
+        )
+
+        val fixtures = listOf(
+            Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(29_500L), "portrait-mobile"),
+            Fixture("real_aviator/strategy.mp4", 90_000L, longArrayOf(5_250L, 28_750L), "portrait-mobile"),
+            Fixture("real_aviator/bigwin.mp4", 90_000L, longArrayOf(25_000L, 44_750L), "landscape-browser")
+        )
+
+        val events = CopyOnWriteArrayList<ReplayEvent>()
+        val replayReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != AviatorVideoReplayActivity.ACTION_TEST_REPLAY_EVENT) return
+                events.add(
+                    ReplayEvent(
+                        state = intent.getStringExtra(AviatorVideoReplayActivity.EXTRA_TEST_REPLAY_STATE).orEmpty(),
+                        name = intent.getStringExtra(AviatorVideoReplayActivity.EXTRA_TEST_REPLAY_NAME).orEmpty(),
+                        detail = intent.getStringExtra(AviatorVideoReplayActivity.EXTRA_TEST_REPLAY_DETAIL).orEmpty(),
+                        durationMs = intent.getLongExtra(AviatorVideoReplayActivity.EXTRA_TEST_REPLAY_DURATION_MS, 0L)
+                    )
+                )
+            }
+        }
+        target.registerReceiver(replayReceiver, IntentFilter(AviatorVideoReplayActivity.ACTION_TEST_REPLAY_EVENT))
+
+        var mainScenario: ActivityScenario<MainActivity>? = null
+        val reportsDir = File(target.filesDir, "test-reports/real-aviator").apply { mkdirs() }
+        val summaryFile = File(reportsDir, "emulator-real-video-results.csv")
+        val summary = StringBuilder(
+            "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,red_events,missed_markers,extra_red_events,visual_samples,raw_report\n"
+        )
+
+        try {
+            mainScenario = ActivityScenario.launch(MainActivity::class.java)
+            mainScenario.onActivity { activity ->
+                activity.findViewById<android.widget.Button>(R.id.start).performClick()
+            }
+
+            val consentButton: UiObject2? =
+                device.wait(Until.findObject(By.res("android", "button1")), 15_000L)
+                    ?: device.wait(Until.findObject(By.textContains("Start now")), 5_000L)
+                    ?: device.wait(Until.findObject(By.textContains("START NOW")), 5_000L)
+            assertNotNull("Android MediaProjection consent dialog did not appear.", consentButton)
+            consentButton!!.click()
+
+            val activityManager = target.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            assertTrue(
+                "ScreenMonitorService did not remain running after consent.",
+                waitUntil(20_000L) {
+                    @Suppress("DEPRECATION")
+                    activityManager.getRunningServices(100).any {
+                        it.service.className == ScreenMonitorService::class.java.name
+                    }
+                }
+            )
+
+            target.startService(
+                Intent(target, ScreenMonitorService::class.java)
+                    .setAction(ScreenMonitorService.ACTION_DEBUG_HIDE_OVERLAY)
+            )
+            SystemClock.sleep(800L)
+
+            for (fixture in fixtures) {
+                val assetName = fixture.asset.substringAfterLast('/')
+                val inputFile = copyAsset(instrumentation.context, fixture.asset, File(target.cacheDir, "real-aviator"))
+                val reportFile = File(reportsDir, assetName.removeSuffix(".mp4") + "-timing.csv")
+                reportFile.delete()
+
+                val eventStartIndex = events.size
+                val replayIntent = Intent(target, AviatorVideoReplayActivity::class.java)
+                    .putExtra(AviatorVideoReplayActivity.EXTRA_TEST_VIDEO_PATH, inputFile.absolutePath)
+                    .putExtra(AviatorVideoReplayActivity.EXTRA_TEST_REPORT_PATH, reportFile.absolutePath)
+                    .putExtra(AviatorVideoReplayActivity.EXTRA_TEST_FLYAWAY_POSITIONS_MS, fixture.markersMs)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+                mainScenario!!.onActivity { activity -> activity.startActivity(replayIntent) }
+
+                val started = waitForEvent(events, eventStartIndex, assetName, "STARTED", 20_000L)
+                assertNotNull("$assetName did not start video playback: ${events.takeLast(8)}", started)
+
+                val clipDuration = started!!.durationMs
+                val completed = waitForEvent(events, eventStartIndex, assetName, "COMPLETED", clipDuration + 45_000L)
+                val error = events.drop(eventStartIndex).firstOrNull {
+                    it.name == assetName && it.state == "ERROR"
+                }
+                assertNotNull(
+                    "$assetName failed to complete; error=$error events=${events.takeLast(12)}",
+                    completed
+                )
+                assertTrue("$assetName did not produce a report file: $reportFile", reportFile.isFile && reportFile.length() > 100L)
+
+                val reportLines = reportFile.readText().lines()
+                val resultRows = reportLines.filter { it.startsWith("\"$assetName\"") }
+                val rawRedCount = reportLines.count { it.matches(Regex("\\d+,RED,\\d+")) }
+                val sampleCount = reportLines.count { it.startsWith("SAMPLE,") }
+                val missedCount = resultRows.count { it.contains(",MISSED,") }
+                val extraCount = resultRows.sumOf { row -> row.substringAfterLast(',').toIntOrNull() ?: 0 }
+
+                assertTrue("$assetName was not observed by ScreenMonitorService; visual samples=$sampleCount", sampleCount >= 12)
+                assertTrue(
+                    "$assetName report does not contain the annotated number of round ends. rows=$resultRows",
+                    resultRows.size == fixture.markersMs.size
+                )
+
+                summary.append("\"$assetName\",")
+                    .append(fixture.layout).append(',')
+                    .append(fixture.sourceStartMs).append(',')
+                    .append(clipDuration).append(',')
+                    .append(fixture.markersMs.size).append(',')
+                    .append(rawRedCount).append(',')
+                    .append(missedCount).append(',')
+                    .append(extraCount).append(',')
+                    .append(sampleCount).append(',')
+                    .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
+
+                android.util.Log.i(
+                    "REAL_AVIATOR_VIDEO_RESULT",
+                    "name=$assetName layout=${fixture.layout} durationMs=$clipDuration " +
+                        "flyawayMarkers=${fixture.markersMs.size} redEvents=$rawRedCount " +
+                        "missed=$missedCount extra=$extraCount visualSamples=$sampleCount"
+                )
+
+                device.pressBack()
+                SystemClock.sleep(600L)
+                target.startService(
+                    Intent(target, ScreenMonitorService::class.java)
+                        .setAction(ScreenMonitorService.ACTION_DEBUG_HIDE_OVERLAY)
+                )
+                SystemClock.sleep(600L)
+            }
+
+            summaryFile.writeText(summary.toString())
+            assertTrue("No real-video replay summary was written.", summaryFile.length() > 100L)
+        } finally {
+            try { target.unregisterReceiver(replayReceiver) } catch (_: Throwable) {}
+            target.stopService(Intent(target, ScreenMonitorService::class.java))
+            mainScenario?.close()
+        }
+    }
+
+    private fun copyAsset(context: Context, asset: String, destinationDir: File): File {
+        destinationDir.mkdirs()
+        val destination = File(destinationDir, asset.substringAfterLast('/'))
+        context.assets.open(asset).use { input ->
+            destination.outputStream().use { output -> input.copyTo(output) }
+        }
+        assertTrue("Test video asset was empty: $asset", destination.length() > 1_000L)
+        return destination
+    }
+
+    private fun waitForEvent(
+        events: List<ReplayEvent>,
+        startIndex: Int,
+        name: String,
+        state: String,
+        timeoutMs: Long
+    ): ReplayEvent? {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val event = events.drop(startIndex).lastOrNull { it.name == name && it.state == state }
+            if (event != null) return event
+            SystemClock.sleep(100L)
+        }
+        return events.drop(startIndex).lastOrNull { it.name == name && it.state == state }
+    }
+
+    private fun waitUntil(timeoutMs: Long, condition: () -> Boolean): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (condition()) return true
+            SystemClock.sleep(200L)
+        }
+        return condition()
+    }
+}

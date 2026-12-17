@@ -74,11 +74,7 @@ class MainActivity : Activity() {
                 R.id.menu_statement -> { showStatement(); true }
                 R.id.menu_refresh -> { refreshRounds(); true }
                 MENU_REAL_VIDEO_REPLAY -> {
-                    startActivity(
-                        Intent().setClassName(
-                            packageName, "$packageName.AviatorVideoReplayActivity"
-                        )
-                    )
+                    startActivity(Intent(this, AviatorVideoReplayActivity::class.java))
                     true
                 }
                 MENU_AUTO_CASHOUT_SETTINGS -> { showAutoCashoutSettings(); true }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Only retry transient Maven Central HTTP 429s. A failed instrumentation assertion
-# is a real test failure and must be reported immediately, not rerun four times.
+# Retry only transient Maven Central HTTP 429s. Real emulator assertions should
+# fail immediately and remain visible in the GitHub Actions logs.
 run_gradle_with_retry() {
   local attempt=1
   local log_file
@@ -25,41 +25,38 @@ run_gradle_with_retry() {
   return 1
 }
 
-# Install both APKs first; appops cannot target a package before Android
-# has registered its UID on the emulator.
+# Install the real app and its instrumentation APK. The instrumentation test
+# plays the supplied footage visibly on the Android 8.1 emulator while the
+# production MediaProjection/ImageReader monitor observes the rendered frames.
 run_gradle_with_retry installDebug installDebugAndroidTest
 adb shell pm path com.blvckson.flyawayindicator
 adb shell pm path com.blvckson.flyawayindicator.test
 adb shell appops set com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW allow
 adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 
-# The APKs are already installed, so avoid another install that could disturb
-# the overlay permission while the instrumentation runner starts.
-mkdir -p app/build/reports/androidTests/connected app/build/reports/aviator-timing
+mkdir -p app/build/reports/androidTests/connected app/build/reports/real-aviator
 adb logcat -c || true
 set +e
-run_gradle_with_retry connectedDebugAndroidTest -x installDebug -x installDebugAndroidTest
+run_gradle_with_retry connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest \
+  -x installDebug -x installDebugAndroidTest
 test_result=$?
 set -e
 
-adb pull /sdcard/aviator-replay-failure.png app/build/reports/androidTests/connected/aviator-replay-failure.png || true
+# Export the per-recording telemetry and aggregate table before the emulator is
+# shut down. If the optional fixture pack is absent, the test reports a skip.
+adb logcat -d -v threadtime > app/build/reports/real-aviator/android-logcat.txt || true
+grep -F "REAL_AVIATOR_VIDEO_RESULT" app/build/reports/real-aviator/android-logcat.txt \
+  > app/build/reports/real-aviator/result-lines.txt || true
+adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/real-aviator/emulator-real-video-results.csv \
+  > app/build/reports/real-aviator/emulator-real-video-results.csv 2>/dev/null || true
+for name in massive100x strategy bigwin; do
+  adb exec-out run-as com.blvckson.flyawayindicator cat "files/test-reports/real-aviator/$name-timing.csv" \
+    > "app/build/reports/real-aviator/$name-timing.csv" 2>/dev/null || true
+done
 
-# Capture the instrumentation process' per-round measurements before the
-# emulator is shut down. The Gradle connected-test task may uninstall the
-# target package after completion, so run-as against app-private files is only
-# a best-effort fallback; logcat remains available after the app is removed.
-adb logcat -d -v threadtime > app/build/reports/aviator-timing/android-logcat.txt || true
-grep -F "AVIATOR_REPLAY_RESULT" app/build/reports/aviator-timing/android-logcat.txt \
-  > app/build/reports/aviator-timing/warning-timing-results.txt || true
-
-# Keep a raw copy of the app-private CSV if the package is still installed.
-adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing.csv \
-  > app/build/reports/aviator-timing/warning-timing.csv 2>/dev/null || true
-adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing-summary.txt \
-  > app/build/reports/aviator-timing/warning-timing-summary.txt 2>/dev/null || true
-
-if [[ ! -s app/build/reports/aviator-timing/warning-timing-results.txt ]]; then
-  printf '%s\\n' "No AVIATOR_REPLAY_RESULT lines found in emulator logcat." \
-    > app/build/reports/aviator-timing/warning-timing-results.txt
+if [[ ! -s app/build/reports/real-aviator/result-lines.txt ]]; then
+  printf '%s\\n' "No REAL_AVIATOR_VIDEO_RESULT lines found. Check whether the real MP4 fixture pack was installed." \
+    > app/build/reports/real-aviator/result-lines.txt
 fi
 exit "$test_result"

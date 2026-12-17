@@ -134,7 +134,6 @@ class RealAviatorVideoReplayTest {
                     .putExtra(AviatorVideoReplayActivity.EXTRA_TEST_VIDEO_PATH, inputFile.absolutePath)
                     .putExtra(AviatorVideoReplayActivity.EXTRA_TEST_REPORT_PATH, reportFile.absolutePath)
                     .putExtra(AviatorVideoReplayActivity.EXTRA_TEST_FLYAWAY_POSITIONS_MS, fixture.markersMs)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
                 mainScenario!!.onActivity { activity -> activity.startActivity(replayIntent) }
 

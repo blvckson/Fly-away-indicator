@@ -31,6 +31,13 @@ run_gradle_with_retry installStandardDebug installStandardDebugAndroidTest insta
 adb shell pm path com.blvckson.flyawayindicator
 adb shell pm path com.blvckson.flyawayindicator.autocashout
 adb shell pm path com.blvckson.flyawayindicator.test
+adb shell pm path com.blvckson.flyawayindicator | grep -q 'package:'
+adb shell pm path com.blvckson.flyawayindicator.autocashout | grep -q 'package:'
+# Verify the second edition is independently launchable, not merely packageable.
+adb shell monkey -p com.blvckson.flyawayindicator.autocashout -c android.intent.category.LAUNCHER 1
+sleep 2
+adb shell dumpsys activity activities | grep -Fq 'com.blvckson.flyawayindicator.autocashout'
+adb shell am force-stop com.blvckson.flyawayindicator.autocashout
 adb shell appops set com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW allow
 adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 

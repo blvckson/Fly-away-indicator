@@ -43,4 +43,4 @@ GitHub Actions publishes separate artifacts:
 - `fly-away-indicator-standard-debug`
 - `fly-away-indicator-auto-cashout-debug`
 
-The Android 8.1 emulator smoke test runs against the standard variant and installs both variants to verify that the APKs can coexist.
+The Android 8.1 emulator smoke test installs both variants, verifies that the package IDs coexist, launches the auto-cash-out edition, and runs the standard indicator's MediaProjection/OCR runtime test.

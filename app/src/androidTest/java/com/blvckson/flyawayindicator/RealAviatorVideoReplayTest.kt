@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 
 /**
@@ -60,6 +61,13 @@ class RealAviatorVideoReplayTest {
             Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(29_500L), "portrait-mobile"),
             Fixture("real_aviator/strategy.mp4", 90_000L, longArrayOf(5_250L, 28_750L), "portrait-mobile"),
             Fixture("real_aviator/bigwin.mp4", 90_000L, longArrayOf(25_000L, 44_750L), "landscape-browser")
+        )
+
+        val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
+        assumeTrue(
+            "Actual MP4 fixture pack is not installed in app/src/androidTest/assets/real_aviator/. " +
+                "Copy the three files from real-aviator-emulator-fixtures.zip into that folder.",
+            fixtures.all { it.asset.substringAfterLast('/') in bundledAssets }
         )
 
         val events = CopyOnWriteArrayList<ReplayEvent>()

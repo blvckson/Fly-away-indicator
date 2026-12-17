@@ -902,6 +902,15 @@ class ScreenMonitorService : Service() {
                 if(phaseBeforeAlert==IndicatorPhase.GREEN &&
                     indicatorPhaseMachine.phase==IndicatorPhase.RED){
                     indicatorPreDetected=true
+                    if (BuildConfig.AUTO_CASHOUT_EDITION) {
+                        sendBroadcast(
+                            Intent(AutoCashoutContract.ACTION_TRIGGER)
+                                .setPackage(packageName)
+                                .putExtra(AutoCashoutContract.EXTRA_ROUND_TOKEN,
+                                    indicatorRoundStartedAtMs)
+                                .putExtra(AutoCashoutContract.EXTRA_TRIGGER_ELAPSED_MS, phaseNowMs)
+                        )
+                    }
                     indicatorRedCapturedAtElapsedMs=phaseNowMs
                     indicatorRedProcessedAtElapsedMs=SystemClock.elapsedRealtime()
                     indicatorRedQueueDelayMs=lastFrameQueueDelayMs

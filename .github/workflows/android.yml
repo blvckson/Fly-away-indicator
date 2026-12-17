@@ -8,9 +8,9 @@ name: Android Build
 
 on:
   push:
-    branches: [ main, fix/long-round-pre-fly-timing-20261122, fix/any-five-of-six-build262, fix/round-consistency-20261211, feature/full-round-visual-observations-20261213, fix/short-round-capture-responsive-20261214 ]
+    branches: [ main, fix/long-round-pre-fly-timing-20261122, fix/any-five-of-six-build262, fix/round-consistency-20261211, feature/full-round-visual-observations-20261213, fix/short-round-capture-responsive-20261214, feature/indicator-auto-cashout ]
   pull_request:
-    branches: [ main, fix/any-five-of-six-build262 ]
+    branches: [ main, fix/any-five-of-six-build262, fix/short-round-capture-responsive-20261214, feature/indicator-auto-cashout ]
   workflow_dispatch:
 
 jobs:
@@ -35,7 +35,7 @@ jobs:
           # unit-test failures should stop immediately and remain visible in CI.
           set -o pipefail
           for attempt in 1 2 3 4; do
-            if gradle testDebugUnitTest assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
+            if gradle testStandardDebugUnitTest testAutoCashoutDebugUnitTest assembleStandardDebug assembleAutoCashoutDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
               exit 0
             fi
             if ! grep -Eqi 'HTTP 429|status code 429|Too Many Requests' /tmp/gradle-build.log; then
@@ -46,11 +46,16 @@ jobs:
             fi
           done
           exit 1
-      - name: Upload APK
+      - name: Upload standard indicator APK
         uses: actions/upload-artifact@v4
         with:
-          name: fly-away-indicator-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: fly-away-indicator-standard-debug
+          path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
+      - name: Upload indicator + auto cash-out APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fly-away-indicator-auto-cashout-debug
+          path: app/build/outputs/apk/autoCashout/debug/app-autoCashout-debug.apk
 
   emulator-runtime:
     needs: build

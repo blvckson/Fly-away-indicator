@@ -348,6 +348,13 @@ private class AviatorReplayView(context: android.content.Context) : View(context
             text.color = Color.rgb(8, 18, 32)
             text.textSize = h * 0.055f
             canvas.drawText("FLEW AWAY", w * 0.50f, h * 0.462f, text)
+            // The real game keeps its between-round state visible after the
+            // fly-away result. Include that stable marker so the Android 8.1
+            // replay can exercise the production fallback when OCR misses
+            // the explicit FLEW AWAY label on an individual frame.
+            text.color = Color.rgb(8, 18, 32)
+            text.textSize = h * 0.027f
+            canvas.drawText("WAITING FOR NEXT ROUND", w * 0.50f, h * 0.565f, text)
         }
 
         // The real monitor captures the screen on its ImageReader callback. Keep

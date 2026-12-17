@@ -38,9 +38,15 @@ mkdir -p app/build/reports/androidTests/connected app/build/reports/real-aviator
 adb logcat -c || true
 set +e
 run_gradle_with_retry connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest \
-  -x installDebug -x installDebugAndroidTest
-test_result=$?
+  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.AppRuntimeSmokeTest
+smoke_result=$?
+if [[ "$smoke_result" -eq 0 ]]; then
+  run_gradle_with_retry connectedDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest
+  test_result=$?
+else
+  test_result=$smoke_result
+fi
 set -e
 
 # Export the per-recording telemetry and aggregate table before the emulator is

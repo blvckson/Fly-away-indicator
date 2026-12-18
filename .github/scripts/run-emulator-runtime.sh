@@ -40,7 +40,11 @@ set +e
 run_gradle_with_retry connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.AppRuntimeSmokeTest
 smoke_result=$?
+# The app may be reinstalled between instrumentation runs; restore overlay app-op
+# immediately before starting the real-video replay test.
 if [[ "$smoke_result" -eq 0 ]]; then
+  adb shell appops set com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW allow
+  adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
   run_gradle_with_retry connectedDebugAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest
   test_result=$?
@@ -50,7 +54,7 @@ fi
 set -e
 
 # Export the per-recording telemetry and aggregate table before the emulator is
-# shut down. If the optional fixture pack is absent, the test reports a skip.
+# shut down. The real MP4 test assets are required and bundled with the instrumentation APK.
 adb logcat -d -v threadtime > app/build/reports/real-aviator/android-logcat.txt || true
 grep -F "REAL_AVIATOR_VIDEO_RESULT" app/build/reports/real-aviator/android-logcat.txt \
   > app/build/reports/real-aviator/result-lines.txt || true
@@ -62,7 +66,7 @@ for name in massive100x strategy bigwin; do
 done
 
 if [[ ! -s app/build/reports/real-aviator/result-lines.txt ]]; then
-  printf '%s\\n' "No REAL_AVIATOR_VIDEO_RESULT lines found. Check whether the real MP4 fixture pack was installed." \
+  printf '%s\\n' "No REAL_AVIATOR_VIDEO_RESULT lines found. Check the real-video instrumentation failure above." \
     > app/build/reports/real-aviator/result-lines.txt
 fi
 exit "$test_result"

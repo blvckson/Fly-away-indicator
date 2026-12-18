@@ -51,12 +51,20 @@ set -e
 adb logcat -d -v threadtime > app/build/reports/real-aviator/android-logcat.txt || true
 grep -F "REAL_AVIATOR_VIDEO_RESULT" app/build/reports/real-aviator/android-logcat.txt \
   > app/build/reports/real-aviator/result-lines.txt || true
-adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/real-aviator/emulator-real-video-results.csv \
-  > app/build/reports/real-aviator/emulator-real-video-results.csv 2>/dev/null || true
-for name in massive100x strategy bigwin; do
-  adb exec-out run-as com.blvckson.flyawayindicator cat "files/test-reports/real-aviator/$name-timing.csv" \
-    > "app/build/reports/real-aviator/$name-timing.csv" 2>/dev/null || true
-done
+# The app is stopped by AndroidJUnitRunner after the test completes, so
+# run-as cannot reliably read targetContext.filesDir here. The instrumentation
+# test logs its completed report lines before teardown; extract those instead.
+adb logcat -d -v raw -s REAL_AVIATOR_TELEMETRY:I \
+  > app/build/reports/real-aviator/frame-telemetry.csv || true
+adb logcat -d -v raw -s REAL_AVIATOR_SUMMARY:I \
+  > app/build/reports/real-aviator/summary.csv || true
+adb logcat -d -v raw -s REAL_AVIATOR_VIDEO_RESULT:I \
+  > app/build/reports/real-aviator/result-lines.txt || true
+
+if [[ ! -s app/build/reports/real-aviator/frame-telemetry.csv ]]; then
+  printf '%s\\n' "No REAL_AVIATOR_TELEMETRY lines were exported; inspect instrumentation logs." \
+    > app/build/reports/real-aviator/frame-telemetry.csv
+fi
 
 if [[ ! -s app/build/reports/real-aviator/result-lines.txt ]]; then
   printf '%s\\n' "No REAL_AVIATOR_VIDEO_RESULT lines found. Check the real-video instrumentation failure above." \

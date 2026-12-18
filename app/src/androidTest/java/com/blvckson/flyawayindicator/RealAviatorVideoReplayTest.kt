@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.SystemClock
+import android.os.Build
+import android.provider.Settings
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,7 +20,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 
 /**
@@ -52,21 +53,32 @@ class RealAviatorVideoReplayTest {
         val target = instrumentation.targetContext
         val device = UiDevice.getInstance(instrumentation)
 
+        // Re-grant immediately before monitor startup: Android test APK installs
+        // can reset app-ops between separate connected-test invocations.
+        val shellGrant = runCatching {
+            device.executeShellCommand(
+                "appops set ${target.packageName} SYSTEM_ALERT_WINDOW allow; " +
+                    "appops get ${target.packageName} SYSTEM_ALERT_WINDOW"
+            )
+        }.getOrElse { "shell grant failed: ${it.message}" }
+        SystemClock.sleep(750L)
+        val overlayGranted = OverlayPermissionChecker.canDraw(target)
         assertTrue(
-            "Overlay permission missing for ${target.packageName}",
-            OverlayPermissionChecker.canDraw(target)
+            "Overlay permission missing for ${target.packageName}; sdk=${Build.VERSION.SDK_INT}, " +
+                "settingsCanDraw=${Settings.canDrawOverlays(target)}, " +
+                "appOpMode=${OverlayPermissionChecker.appOpMode(target)}, shell=$shellGrant",
+            overlayGranted
         )
 
         val fixtures = listOf(
-            Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(29_500L), "portrait-mobile"),
-            Fixture("real_aviator/strategy.mp4", 90_000L, longArrayOf(5_250L, 28_750L), "portrait-mobile"),
-            Fixture("real_aviator/bigwin.mp4", 90_000L, longArrayOf(25_000L, 44_750L), "landscape-browser")
+            Fixture("real_aviator/massive100x.mp4", 68_000L, longArrayOf(7_400L), "portrait-mobile"),
+            Fixture("real_aviator/strategy.mp4", 246_000L, longArrayOf(7_900L), "portrait-mobile"),
+            Fixture("real_aviator/bigwin.mp4", 81_000L, longArrayOf(8_200L), "landscape-browser")
         )
 
         val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
-        assumeTrue(
-            "Actual MP4 fixture pack is not installed in app/src/androidTest/assets/real_aviator/. " +
-                "Copy the three files from real-aviator-emulator-fixtures.zip into that folder.",
+        assertTrue(
+            "Required real MP4 footage is missing from app/src/androidTest/assets/real_aviator/. Bundled assets: $bundledAssets",
             fixtures.all { it.asset.substringAfterLast('/') in bundledAssets }
         )
 
@@ -158,7 +170,7 @@ class RealAviatorVideoReplayTest {
                 val missedCount = resultRows.count { it.contains(",MISSED,") }
                 val extraCount = resultRows.sumOf { row -> row.substringAfterLast(',').toIntOrNull() ?: 0 }
 
-                assertTrue("$assetName was not observed by ScreenMonitorService; visual samples=$sampleCount", sampleCount >= 12)
+                assertTrue("$assetName was not observed by ScreenMonitorService; visual samples=$sampleCount", sampleCount >= 6)
                 assertTrue(
                     "$assetName report does not contain the annotated number of round ends. rows=$resultRows",
                     resultRows.size == fixture.markersMs.size

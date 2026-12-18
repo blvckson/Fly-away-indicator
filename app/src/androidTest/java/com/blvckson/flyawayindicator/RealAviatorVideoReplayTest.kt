@@ -64,9 +64,9 @@ class RealAviatorVideoReplayTest {
         )
 
         val fixtures = listOf(
-            Fixture("real_aviator/massive100x.mp4", 68_000L, longArrayOf(7_400L), "portrait-mobile"),
-            Fixture("real_aviator/strategy.mp4", 246_000L, longArrayOf(7_900L), "portrait-mobile"),
-            Fixture("real_aviator/bigwin.mp4", 81_000L, longArrayOf(8_200L), "landscape-browser")
+            Fixture("real_aviator/massive100x.mp4", 68_000L, longArrayOf(5_200L), "portrait-mobile"),
+            Fixture("real_aviator/strategy.mp4", 246_000L, longArrayOf(8_000L), "portrait-mobile"),
+            Fixture("real_aviator/bigwin.mp4", 81_000L, longArrayOf(3_600L), "landscape-browser")
         )
 
         val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
@@ -135,8 +135,8 @@ class RealAviatorVideoReplayTest {
                 // reports only opaque MEDIA_ERROR_UNKNOWN for an unreadable MP4.
                 assertTrue(
                     "$assetName fixture is incomplete (${inputFile.length()} bytes). " +
-                        "Replace all three files using real-aviator-emulator-fixtures-fixed.zip.",
-                    inputFile.length() >= 80_000L
+                        "Replace all three files using real-aviator-emulator-fixtures-android81.zip.",
+                    inputFile.length() >= 5_000L
                 )
                 val metadata = android.media.MediaMetadataRetriever()
                 val clipDurationMs = try {

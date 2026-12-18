@@ -3,8 +3,8 @@ Real Aviator emulator fixture inputs
 These are 15-second excerpts from the three original user-supplied gameplay videos,
 not synthetic or AI-generated screens. They are encoded for reliable playback on
 the Android 8.1 emulator: H.264 Baseline, yuv420p, 2 fps, no audio, fast-start MP4.
-To keep the instrumentation APK small, excerpts are scaled to 160 pixels wide
-(160x284 portrait and 160x90 landscape).
+To keep the instrumentation APK small, excerpts are scaled to 96 pixels wide
+(portrait aspect ratios retained; the landscape clip is letterboxed to 16:9).
 
 Source offsets and manually checked first visible FLEW AWAY positions:
   massive100x.mp4  source +68s   marker +5.2s

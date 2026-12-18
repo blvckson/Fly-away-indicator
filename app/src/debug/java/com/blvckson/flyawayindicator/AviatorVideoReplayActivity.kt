@@ -322,7 +322,7 @@ class AviatorVideoReplayActivity : Activity() {
 
         video.setOnPreparedListener { player: MediaPlayer ->
             player.isLooping = false
-            player.setVolume(0f, 0f)
+            player.setVolume(1f, 1f)
             videoReady = true
             videoStarted = true
             redLatched = false

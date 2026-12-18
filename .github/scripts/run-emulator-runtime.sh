@@ -36,21 +36,14 @@ adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 
 mkdir -p app/build/reports/androidTests/connected app/build/reports/real-aviator
 adb logcat -c || true
+# Keep both instrumentation classes in ONE AndroidJUnitRunner invocation.
+# A second connectedDebugAndroidTest task can uninstall/reinstall the target app,
+# which resets SYSTEM_ALERT_WINDOW to MODE_DEFAULT (the previous failure).
+# Both smoke and real-footage replay run after the single app-op grant above.
 set +e
 run_gradle_with_retry connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.AppRuntimeSmokeTest
-smoke_result=$?
-# The app may be reinstalled between instrumentation runs; restore overlay app-op
-# immediately before starting the real-video replay test.
-if [[ "$smoke_result" -eq 0 ]]; then
-  adb shell appops set com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW allow
-  adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
-  run_gradle_with_retry connectedDebugAndroidTest \
-    -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest
-  test_result=$?
-else
-  test_result=$smoke_result
-fi
+  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.AppRuntimeSmokeTest,com.blvckson.flyawayindicator.RealAviatorVideoReplayTest
+test_result=$?
 set -e
 
 # Export the per-recording telemetry and aggregate table before the emulator is

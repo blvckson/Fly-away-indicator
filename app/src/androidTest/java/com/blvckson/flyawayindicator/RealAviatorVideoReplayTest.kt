@@ -131,6 +131,30 @@ class RealAviatorVideoReplayTest {
             for (fixture in fixtures) {
                 val assetName = fixture.asset.substringAfterLast('/')
                 val inputFile = copyAsset(instrumentation.context, fixture.asset, File(target.cacheDir, "real-aviator"))
+                // Reject truncated fixture clips before playback. Android 8.1 otherwise
+                // reports only opaque MEDIA_ERROR_UNKNOWN for an unreadable MP4.
+                assertTrue(
+                    "$assetName fixture is incomplete (${inputFile.length()} bytes). " +
+                        "Replace all three files using real-aviator-emulator-fixtures-fixed.zip.",
+                    inputFile.length() >= 80_000L
+                )
+                val metadata = android.media.MediaMetadataRetriever()
+                val clipDurationMs = try {
+                    metadata.setDataSource(inputFile.absolutePath)
+                    metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                } finally {
+                    metadata.release()
+                }
+                assertTrue(
+                    "$assetName is not a valid 15-second MP4 fixture (duration=${clipDurationMs}ms). " +
+                        "Replace all three files using real-aviator-emulator-fixtures-fixed.zip.",
+                    clipDurationMs in 14_000L..16_000L
+                )
+                android.util.Log.i(
+                    "REAL_AVIATOR_FIXTURE",
+                    "name=$assetName bytes=${inputFile.length()} durationMs=$clipDurationMs"
+                )
                 val reportFile = File(reportsDir, assetName.removeSuffix(".mp4") + "-timing.csv")
                 reportFile.delete()
 

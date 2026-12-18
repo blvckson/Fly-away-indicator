@@ -181,6 +181,15 @@ class RealAviatorVideoReplayTest {
                 assertTrue("$assetName did not produce a report file: $reportFile", reportFile.isFile && reportFile.length() > 100L)
 
                 val reportLines = reportFile.readText().lines()
+                // Preserve the full per-frame detector telemetry in the CI artifact.
+                // App-private files are not readable after AndroidJUnitRunner tears down
+                // the target package, so export the report while this process is alive.
+                reportLines.forEachIndexed { lineIndex, line ->
+                    android.util.Log.i(
+                        "REAL_AVIATOR_TELEMETRY",
+                        "$assetName|$lineIndex|$line"
+                    )
+                }
                 val resultRows = reportLines.filter { it.startsWith("\"$assetName\"") }
                 val rawRedCount = reportLines.count { it.matches(Regex("\\d+,RED,\\d+")) }
                 val sampleCount = reportLines.count { it.startsWith("SAMPLE,") }
@@ -221,6 +230,9 @@ class RealAviatorVideoReplayTest {
             }
 
             summaryFile.writeText(summary.toString())
+            summary.toString().lineSequence().forEach { line ->
+                android.util.Log.i("REAL_AVIATOR_SUMMARY", line)
+            }
             assertTrue("No real-video replay summary was written.", summaryFile.length() > 100L)
         } finally {
             try { target.unregisterReceiver(replayReceiver) } catch (_: Throwable) {}

@@ -1,19 +1,22 @@
 Real Aviator emulator fixture inputs
 
-Copy these three MP4 files from real-aviator-emulator-fixtures.zip into this exact folder:
+IMPORTANT: The first fixture pack used by this branch contained invalid/truncated
+MP4 excerpts. Replace all three MP4 files in this directory with the matching files
+from real-aviator-emulator-fixtures-fixed.zip before running the Android 8.1 emulator.
+
+Required files:
   massive100x.mp4
   strategy.mp4
   bigwin.mp4
 
-The Android instrumentation test reads them from its test APK assets and plays them
-visibly on the Android 8.1 emulator. MediaProjection captures the displayed frames and
-the existing ScreenMonitorService performs its normal OCR/visual analysis.
+The corrected clips are 15-second excerpts from the original user-supplied videos,
+encoded as H.264 Baseline, yuv420p, 5 fps, no audio, with fast-start MP4 metadata.
+Source offsets: massive100x=68s, strategy=246s, bigwin=81s.
 
-These are compressed 5 fps excerpts from the three user-uploaded recordings, not AI
-generated footage. They are for real-screen pipeline and round-consistency testing;
-the 5 fps reduction limits timing precision to roughly a video-frame interval. Use the
-original MP4 files for final high-resolution/manual timing calibration.
+The instrumentation test now checks each fixture is at least 80 KB and has a
+15-second duration before attempting playback. This catches truncated or stale files
+with a clear message instead of Android's opaque MEDIA_ERROR_UNKNOWN.
 
-The test annotations in RealAviatorVideoReplayTest.kt are manually observed fly-away
-positions relative to the start of each excerpt. They are benchmark labels, not output
-from the indicator itself.
+These are real gameplay recordings, not synthetic or AI-generated screens. Manually
+annotated fly-away positions are relative to each clip start. Five-fps clips support
+end-to-end capture checks and broad timing analysis, not sub-frame timing calibration.

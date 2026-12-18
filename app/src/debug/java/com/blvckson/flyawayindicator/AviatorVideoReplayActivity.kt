@@ -91,7 +91,8 @@ class AviatorVideoReplayActivity : Activity() {
         val glowCoverageDelta: Double,
         val luminanceDelta: Double,
         val edgeActivityDelta: Double,
-        val uiVisualState: String
+        val uiVisualState: String,
+        val diagnostic: String
     )
 
     private lateinit var video: VideoView
@@ -185,7 +186,45 @@ class AviatorVideoReplayActivity : Activity() {
                     glowCoverageDelta = source.getDoubleExtra("glowCoverageDelta", 0.0),
                     luminanceDelta = source.getDoubleExtra("luminanceDelta", 0.0),
                     edgeActivityDelta = source.getDoubleExtra("edgeActivityDelta", 0.0),
-                    uiVisualState = source.getStringExtra("uiVisualState").orEmpty()
+                    uiVisualState = source.getStringExtra("uiVisualState").orEmpty(),
+                    diagnostic = listOf(
+                        "textVerified=${source.getBooleanExtra("textVerified", false)}",
+                        "gameControls=${source.getBooleanExtra("gameControlsPresent", false)}",
+                        "cashOut=${source.getBooleanExtra("cashOutPresent", false)}",
+                        "multiplierPresent=${source.getBooleanExtra("multiplierPresent", false)}",
+                        "aviatorLabel=${source.getBooleanExtra("aviatorLabelPresent", false)}",
+                        "endConfirmed=${source.getBooleanExtra("endConfirmed", false)}",
+                        "detectorLive=${source.getBooleanExtra("detectorLive", false)}",
+                        "visualLive=${source.getBooleanExtra("visualLive", false)}",
+                        "liveCandidate=${source.getBooleanExtra("liveCandidate", false)}",
+                        "liveStableHits=${source.getIntExtra("liveStableHits", 0)}",
+                        "liveMissHits=${source.getIntExtra("liveMissHits", 0)}",
+                        "liveConfidence=${source.getDoubleExtra("liveConfidence", 0.0)}",
+                        "identityConfirmed=${source.getBooleanExtra("identityConfirmed", false)}",
+                        "planeScore=${source.getDoubleExtra("planeScore", 0.0)}",
+                        "sceneScore=${source.getDoubleExtra("sceneScore", 0.0)}",
+                        "multiplierVisualScore=${source.getDoubleExtra("multiplierVisualScore", 0.0)}",
+                        "multiplierSamples=${source.getIntExtra("multiplierSamples", 0)}",
+                        "roundActive=${source.getBooleanExtra("roundActive", false)}",
+                        "roundStartGeneration=${source.getLongExtra("roundStartGeneration", 0L)}",
+                        "roundEndGeneration=${source.getLongExtra("roundEndGeneration", 0L)}",
+                        "indicatorFrames=${source.getIntExtra("indicatorFrames", 0)}",
+                        "baselineSamples=${source.getIntExtra("baselineSamples", 0)}",
+                        "flightProgress=${source.getDoubleExtra("flightProgress", 0.0)}",
+                        "baselineScore=${source.getDoubleExtra("baselineScore", 0.0)}",
+                        "candidate=${source.getDoubleExtra("candidate", 0.0)}",
+                        "independentSignals=${source.getIntExtra("independentSignals", 0)}",
+                        "preEvidence=${source.getBooleanExtra("preEvidence", false)}",
+                        "preHold=${source.getIntExtra("preHold", 0)}",
+                        "reacquisitionSkip=${source.getBooleanExtra("reacquisitionSkip", false)}",
+                        "captureFrames=${source.getLongExtra("captureFrames", 0L)}",
+                        "processedFrames=${source.getLongExtra("processedFrames", 0L)}",
+                        "queueReplacements=${source.getLongExtra("queueReplacements", 0L)}",
+                        "captureFrameErrors=${source.getLongExtra("captureFrameErrors", 0L)}",
+                        "processingFrameErrors=${source.getLongExtra("processingFrameErrors", 0L)}",
+                        "frameProcessingMs=${source.getLongExtra("frameProcessingMs", 0L)}",
+                        "frameQueueDelayMs=${source.getLongExtra("frameQueueDelayMs", 0L)}"
+                    ).joinToString(";")
                 )
             )
             if (visualSamples.size % 20 == 0) {
@@ -551,7 +590,7 @@ class AviatorVideoReplayActivity : Activity() {
             "graph_red_vertical_center," +
             "blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
             "luminance_spread,edge_activity,red_coverage_delta,red_extent_delta," +
-            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\n")
+            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state,diagnostic\n")
         visualSamples.sortedBy { it.videoMs }.forEach { sample ->
             out.append("SAMPLE,").append(csv(recordingName)).append(',')
                 .append(sample.videoMs).append(',').append(sample.roundElapsedMs).append(',')
@@ -583,7 +622,8 @@ class AviatorVideoReplayActivity : Activity() {
                 .append(decimal(sample.glowCoverageDelta)).append(',')
                 .append(decimal(sample.luminanceDelta)).append(',')
                 .append(decimal(sample.edgeActivityDelta)).append(',')
-                .append(csv(sample.uiVisualState)).append('\n')
+                .append(csv(sample.uiVisualState)).append(',')
+                .append(csv(sample.diagnostic)).append('\n')
         }
         return out.toString()
     }

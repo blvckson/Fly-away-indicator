@@ -53,21 +53,14 @@ class RealAviatorVideoReplayTest {
         val target = instrumentation.targetContext
         val device = UiDevice.getInstance(instrumentation)
 
-        // Re-grant immediately before monitor startup: Android test APK installs
-        // can reset app-ops between separate connected-test invocations.
-        val shellGrant = runCatching {
-            device.executeShellCommand(
-                "appops set ${target.packageName} SYSTEM_ALERT_WINDOW allow; " +
-                    "appops get ${target.packageName} SYSTEM_ALERT_WINDOW"
-            )
-        }.getOrElse { "shell grant failed: ${it.message}" }
-        SystemClock.sleep(750L)
-        val overlayGranted = OverlayPermissionChecker.canDraw(target)
+        // The runner grants SYSTEM_ALERT_WINDOW once before launching both test classes
+        // in the same instrumentation session. Do not re-run appops here: test-process
+        // shell identity differs across Android 8.1 emulator images.
         assertTrue(
             "Overlay permission missing for ${target.packageName}; sdk=${Build.VERSION.SDK_INT}, " +
                 "settingsCanDraw=${Settings.canDrawOverlays(target)}, " +
-                "appOpMode=${OverlayPermissionChecker.appOpMode(target)}, shell=$shellGrant",
-            overlayGranted
+                "appOpMode=${OverlayPermissionChecker.appOpMode(target)}",
+            OverlayPermissionChecker.canDraw(target)
         )
 
         val fixtures = listOf(

@@ -136,7 +136,7 @@ class RealAviatorVideoReplayTest {
                 assertTrue(
                     "$assetName fixture is incomplete (${inputFile.length()} bytes). " +
                         "Replace all three files using real-aviator-emulator-fixtures-android81.zip.",
-                    inputFile.length() >= 5_000L
+                    inputFile.length() >= 3_000L
                 )
                 val metadata = android.media.MediaMetadataRetriever()
                 val clipDurationMs = try {

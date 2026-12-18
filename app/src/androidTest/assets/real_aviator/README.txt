@@ -1,22 +1,22 @@
 Real Aviator emulator fixture inputs
 
-IMPORTANT: The first fixture pack used by this branch contained invalid/truncated
-MP4 excerpts. Replace all three MP4 files in this directory with the matching files
-from real-aviator-emulator-fixtures-fixed.zip before running the Android 8.1 emulator.
+These are 15-second excerpts from the three original user-supplied gameplay videos,
+not synthetic or AI-generated screens. They are encoded for reliable playback on
+the Android 8.1 emulator: H.264 Baseline, yuv420p, 5 fps, no audio, fast-start MP4.
+To keep the instrumentation APK small, the excerpts are scaled to 240 pixels wide
+(240x426 portrait and 240x136 landscape).
 
-Required files:
-  massive100x.mp4
-  strategy.mp4
-  bigwin.mp4
+Source offsets and manually checked first visible FLEW AWAY positions:
+  massive100x.mp4  source +68s   marker +5.2s
+  strategy.mp4     source +246s  marker +8.0s
+  bigwin.mp4       source +81s   marker +3.6s
 
-The corrected clips are 15-second excerpts from the original user-supplied videos,
-encoded as H.264 Baseline, yuv420p, 5 fps, no audio, with fast-start MP4 metadata.
-Source offsets: massive100x=68s, strategy=246s, bigwin=81s.
+Replace all three files in this directory together using
+real-aviator-emulator-fixtures-android81.zip. The test checks every MP4 is at least
+5 KB and has a 15-second duration before playback, so stale or truncated assets
+fail early with a useful message instead of Android's opaque MEDIA_ERROR_UNKNOWN.
 
-The instrumentation test now checks each fixture is at least 80 KB and has a
-15-second duration before attempting playback. This catches truncated or stale files
-with a clear message instead of Android's opaque MEDIA_ERROR_UNKNOWN.
-
-These are real gameplay recordings, not synthetic or AI-generated screens. Manually
-annotated fly-away positions are relative to each clip start. Five-fps clips support
-end-to-end capture checks and broad timing analysis, not sub-frame timing calibration.
+These compact clips are for real-display ingestion and basic event-timing telemetry
+on the emulator. Their reduced resolution and 5-fps sampling are not suitable for
+sub-frame detector calibration; use the original full-resolution recordings for
+final warning-timing assessment.

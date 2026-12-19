@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.database.Cursor
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
@@ -17,12 +20,13 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.Surface
+import android.view.TextureView
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.VideoView
 import java.util.ArrayDeque
 import java.util.Locale
 import kotlin.math.abs
@@ -95,7 +99,7 @@ class AviatorVideoReplayActivity : Activity() {
         val diagnostic: String
     )
 
-    private lateinit var video: VideoView
+    private lateinit var video: ReplayTextureVideoView
     private lateinit var controls: LinearLayout
     private lateinit var statusText: TextView
     private lateinit var summaryText: TextView
@@ -310,7 +314,7 @@ class AviatorVideoReplayActivity : Activity() {
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
-        video = VideoView(this)
+        video = ReplayTextureVideoView(this)
         video.setBackgroundColor(Color.BLACK)
         video.setOnClickListener { toggleControls() }
         root.addView(
@@ -737,6 +741,7 @@ class AviatorVideoReplayActivity : Activity() {
         handler.removeCallbacks(playbackTicker)
         handler.removeCallbacks(hideControls)
         restoreIndicatorOverlay()
+        video.release()
         super.onDestroy()
     }
 
@@ -791,5 +796,161 @@ class AviatorVideoReplayActivity : Activity() {
         } finally {
             cursor?.close()
         }
+    }
+}
+
+
+/**
+ * Test-only player backed by TextureView rather than VideoView/SurfaceView.
+ * TextureView participates in normal app composition, so MediaProjection can
+ * observe the same real recorded frames that are visible in the replay activity.
+ */
+private class ReplayTextureVideoView(context: Context) : TextureView(context),
+    TextureView.SurfaceTextureListener {
+
+    private var sourcePath: String? = null
+    private var sourceUri: Uri? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var outputSurface: Surface? = null
+    private var preparedListener: MediaPlayer.OnPreparedListener? = null
+    private var completionListener: MediaPlayer.OnCompletionListener? = null
+    private var errorListener: MediaPlayer.OnErrorListener? = null
+
+    val isPlaying: Boolean
+        get() = try { mediaPlayer?.isPlaying == true } catch (_: IllegalStateException) { false }
+
+    val currentPosition: Int
+        get() = try { mediaPlayer?.currentPosition ?: 0 } catch (_: IllegalStateException) { 0 }
+
+    val duration: Int
+        get() = try { mediaPlayer?.duration ?: 0 } catch (_: IllegalStateException) { 0 }
+
+    init {
+        surfaceTextureListener = this
+        setBackgroundColor(Color.BLACK)
+        keepScreenOn = true
+    }
+
+    fun setOnPreparedListener(listener: MediaPlayer.OnPreparedListener) {
+        preparedListener = listener
+    }
+
+    fun setOnCompletionListener(listener: MediaPlayer.OnCompletionListener) {
+        completionListener = listener
+    }
+
+    fun setOnErrorListener(listener: MediaPlayer.OnErrorListener) {
+        errorListener = listener
+    }
+
+    fun setVideoPath(path: String) {
+        releasePlayer()
+        sourcePath = path
+        sourceUri = null
+        prepareWhenSurfaceReady()
+    }
+
+    fun setVideoURI(uri: Uri) {
+        releasePlayer()
+        sourcePath = null
+        sourceUri = uri
+        prepareWhenSurfaceReady()
+    }
+
+    fun start() {
+        try { mediaPlayer?.start() } catch (_: IllegalStateException) {}
+    }
+
+    fun pause() {
+        try { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() } catch (_: IllegalStateException) {}
+    }
+
+    fun seekTo(positionMs: Int) {
+        try { mediaPlayer?.seekTo(positionMs.coerceAtLeast(0)) } catch (_: IllegalStateException) {}
+    }
+
+    fun release() {
+        sourcePath = null
+        sourceUri = null
+        releasePlayer()
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        prepareWhenSurfaceReady()
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        fitVideoToView()
+    }
+
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        releasePlayer()
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+
+    private fun prepareWhenSurfaceReady() {
+        if (!isAvailable || mediaPlayer != null) return
+        if (sourcePath.isNullOrBlank() && sourceUri == null) return
+        val texture = surfaceTexture ?: return
+
+        val player = MediaPlayer()
+        mediaPlayer = player
+        try {
+            val surface = Surface(texture)
+            outputSurface = surface
+            player.setSurface(surface)
+            player.setOnPreparedListener { prepared ->
+                fitVideoToView()
+                preparedListener?.onPrepared(prepared)
+            }
+            player.setOnCompletionListener { completed ->
+                completionListener?.onCompletion(completed)
+            }
+            player.setOnErrorListener { failed, what, extra ->
+                errorListener?.onError(failed, what, extra) ?: false
+            }
+            val path = sourcePath
+            if (!path.isNullOrBlank()) {
+                player.setDataSource(path)
+            } else {
+                player.setDataSource(context, sourceUri!!)
+            }
+            player.prepareAsync()
+        } catch (failure: Exception) {
+            releasePlayer()
+            val handled = errorListener?.onError(
+                player, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0
+            ) ?: false
+            if (!handled) {
+                android.util.Log.e("REAL_AVIATOR_PLAYER", "TextureView player setup failed", failure)
+            }
+        }
+    }
+
+    private fun fitVideoToView() {
+        val player = mediaPlayer ?: return
+        val videoWidth = player.videoWidth
+        val videoHeight = player.videoHeight
+        if (videoWidth <= 0 || videoHeight <= 0 || width <= 0 || height <= 0) return
+        val matrix = Matrix()
+        matrix.setRectToRect(
+            RectF(0f, 0f, videoWidth.toFloat(), videoHeight.toFloat()),
+            RectF(0f, 0f, width.toFloat(), height.toFloat()),
+            Matrix.ScaleToFit.CENTER
+        )
+        setTransform(matrix)
+    }
+
+    private fun releasePlayer() {
+        val player = mediaPlayer
+        mediaPlayer = null
+        try { player?.setOnPreparedListener(null) } catch (_: Throwable) {}
+        try { player?.setOnCompletionListener(null) } catch (_: Throwable) {}
+        try { player?.setOnErrorListener(null) } catch (_: Throwable) {}
+        try { player?.release() } catch (_: Throwable) {}
+        try { outputSurface?.release() } catch (_: Throwable) {}
+        outputSurface = null
     }
 }

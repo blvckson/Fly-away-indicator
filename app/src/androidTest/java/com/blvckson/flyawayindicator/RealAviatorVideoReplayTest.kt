@@ -3,6 +3,8 @@ package com.blvckson.flyawayindicator
 import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -188,6 +190,18 @@ class RealAviatorVideoReplayTest {
                             "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
                                 "meanLuminance=${meanLuminance(visibleScreen)} file=${screenshotFile.absolutePath}"
                         )
+                        // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
+                        // what Android actually displayed without pulling app-private
+                        // screenshots from the emulator after instrumentation teardown.
+                        val thumbnail = Bitmap.createScaledBitmap(visibleScreen, 72, 128, true)
+                        val thumbnailBytes = ByteArrayOutputStream()
+                        thumbnail.compress(Bitmap.CompressFormat.JPEG, 45, thumbnailBytes)
+                        android.util.Log.i(
+                            "REAL_AVIATOR_SCREEN_THUMB",
+                            "name=$assetName base64=" +
+                                Base64.encodeToString(thumbnailBytes.toByteArray(), Base64.NO_WRAP)
+                        )
+                        thumbnail.recycle()
                         visibleScreen.recycle()
                     } else {
                         android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "Screenshot file could not be decoded for $assetName")

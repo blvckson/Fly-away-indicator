@@ -2,6 +2,7 @@ package com.blvckson.flyawayindicator
 
 import android.app.ActivityManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -175,23 +176,24 @@ class RealAviatorVideoReplayTest {
                 // This distinguishes a player-rendering failure from a MediaProjection
                 // capture failure when the detector telemetry contains dark frames.
                 SystemClock.sleep(1_000L)
-                val visibleScreen = device.takeScreenshot()
-                if (visibleScreen != null) {
-                    val screenshotFile = File(
-                        reportsDir,
-                        assetName.removeSuffix(".mp4") + "-visible-screen.png"
-                    )
-                    screenshotFile.outputStream().use { output ->
-                        visibleScreen.compress(Bitmap.CompressFormat.PNG, 100, output)
+                val screenshotFile = File(
+                    reportsDir,
+                    assetName.removeSuffix(".mp4") + "-visible-screen.png"
+                )
+                if (device.takeScreenshot(screenshotFile)) {
+                    val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
+                    if (visibleScreen != null) {
+                        android.util.Log.i(
+                            "REAL_AVIATOR_SCREENSHOT",
+                            "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
+                                "meanLuminance=${meanLuminance(visibleScreen)} file=${screenshotFile.absolutePath}"
+                        )
+                        visibleScreen.recycle()
+                    } else {
+                        android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "Screenshot file could not be decoded for $assetName")
                     }
-                    android.util.Log.i(
-                        "REAL_AVIATOR_SCREENSHOT",
-                        "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
-                            "meanLuminance=${meanLuminance(visibleScreen)} file=${screenshotFile.absolutePath}"
-                    )
-                    visibleScreen.recycle()
                 } else {
-                    android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "No screenshot returned for $assetName")
+                    android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "No screenshot saved for $assetName")
                 }
 
                 val completed = waitForEvent(events, eventStartIndex, assetName, "COMPLETED", clipDuration + 45_000L)

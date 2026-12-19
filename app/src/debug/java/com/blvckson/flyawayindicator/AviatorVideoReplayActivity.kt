@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.database.Cursor
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
@@ -17,12 +20,13 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.Surface
+import android.view.TextureView
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.VideoView
 import java.util.ArrayDeque
 import java.util.Locale
 import kotlin.math.abs
@@ -41,6 +45,15 @@ class AviatorVideoReplayActivity : Activity() {
         private const val PICK_VIDEO = 7101
         private const val CREATE_REPORT = 7102
         private const val RED_STATUS = "PRE-FLY-AWAY DETECTED"
+
+        const val EXTRA_TEST_VIDEO_PATH = "real_video_test_path"
+        const val EXTRA_TEST_REPORT_PATH = "real_video_test_report_path"
+        const val EXTRA_TEST_FLYAWAY_POSITIONS_MS = "real_video_test_flyaway_positions_ms"
+        const val ACTION_TEST_REPLAY_EVENT = "com.blvckson.flyawayindicator.REAL_VIDEO_REPLAY_EVENT"
+        const val EXTRA_TEST_REPLAY_STATE = "real_video_replay_state"
+        const val EXTRA_TEST_REPLAY_NAME = "real_video_replay_name"
+        const val EXTRA_TEST_REPLAY_DETAIL = "real_video_replay_detail"
+        const val EXTRA_TEST_REPLAY_DURATION_MS = "real_video_replay_duration_ms"
     }
 
     private data class PlaybackAnchor(val elapsedMs: Long, val videoMs: Long)
@@ -82,10 +95,11 @@ class AviatorVideoReplayActivity : Activity() {
         val glowCoverageDelta: Double,
         val luminanceDelta: Double,
         val edgeActivityDelta: Double,
-        val uiVisualState: String
+        val uiVisualState: String,
+        val diagnostic: String
     )
 
-    private lateinit var video: VideoView
+    private lateinit var video: ReplayTextureVideoView
     private lateinit var controls: LinearLayout
     private lateinit var statusText: TextView
     private lateinit var summaryText: TextView
@@ -103,6 +117,7 @@ class AviatorVideoReplayActivity : Activity() {
     private var registered = false
     private var recordingName = "aviator-recording.mp4"
     private var pendingCsv = ""
+    private var automatedReportPath: String? = null
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -175,7 +190,60 @@ class AviatorVideoReplayActivity : Activity() {
                     glowCoverageDelta = source.getDoubleExtra("glowCoverageDelta", 0.0),
                     luminanceDelta = source.getDoubleExtra("luminanceDelta", 0.0),
                     edgeActivityDelta = source.getDoubleExtra("edgeActivityDelta", 0.0),
-                    uiVisualState = source.getStringExtra("uiVisualState").orEmpty()
+                    uiVisualState = source.getStringExtra("uiVisualState").orEmpty(),
+                    diagnostic = listOf(
+                        "textVerified=${source.getBooleanExtra("textVerified", false)}",
+                        "gameControls=${source.getBooleanExtra("gameControlsPresent", false)}",
+                        "cashOut=${source.getBooleanExtra("cashOutPresent", false)}",
+                        "multiplierPresent=${source.getBooleanExtra("multiplierPresent", false)}",
+                        "aviatorLabel=${source.getBooleanExtra("aviatorLabelPresent", false)}",
+                        "endConfirmed=${source.getBooleanExtra("endConfirmed", false)}",
+                        "detectorLive=${source.getBooleanExtra("detectorLive", false)}",
+                        "visualLive=${source.getBooleanExtra("visualLive", false)}",
+                        "liveCandidate=${source.getBooleanExtra("liveCandidate", false)}",
+                        "liveStableHits=${source.getIntExtra("liveStableHits", 0)}",
+                        "liveMissHits=${source.getIntExtra("liveMissHits", 0)}",
+                        "liveConfidence=${source.getDoubleExtra("liveConfidence", 0.0)}",
+                        "identityConfirmed=${source.getBooleanExtra("identityConfirmed", false)}",
+                        "planeScore=${source.getDoubleExtra("planeScore", 0.0)}",
+                        "sceneScore=${source.getDoubleExtra("sceneScore", 0.0)}",
+                        "multiplierVisualScore=${source.getDoubleExtra("multiplierVisualScore", 0.0)}",
+                        "multiplierSamples=${source.getIntExtra("multiplierSamples", 0)}",
+                        "roundActive=${source.getBooleanExtra("roundActive", false)}",
+                        "roundStartGeneration=${source.getLongExtra("roundStartGeneration", 0L)}",
+                        "roundEndGeneration=${source.getLongExtra("roundEndGeneration", 0L)}",
+                        "indicatorFrames=${source.getIntExtra("indicatorFrames", 0)}",
+                        "baselineSamples=${source.getIntExtra("baselineSamples", 0)}",
+                        "flightProgress=${source.getDoubleExtra("flightProgress", 0.0)}",
+                        "baselineScore=${source.getDoubleExtra("baselineScore", 0.0)}",
+                        "candidate=${source.getDoubleExtra("candidate", 0.0)}",
+                        "independentSignals=${source.getIntExtra("independentSignals", 0)}",
+                        "preEvidence=${source.getBooleanExtra("preEvidence", false)}",
+                        "preHold=${source.getIntExtra("preHold", 0)}",
+                        "reacquisitionSkip=${source.getBooleanExtra("reacquisitionSkip", false)}",
+                        "warningScoringActive=${source.getBooleanExtra("warningScoringActive", false)}",
+                        "warningPathReady=${source.getBooleanExtra("warningPathReady", false)}",
+                        "ultraShortPathReady=${source.getBooleanExtra("ultraShortPathReady", false)}",
+                        "fastShortPathReady=${source.getBooleanExtra("fastShortPathReady", false)}",
+                        "normalPathReady=${source.getBooleanExtra("normalPathReady", false)}",
+                        "longPathReady=${source.getBooleanExtra("longPathReady", false)}",
+                        "trendCheck=${source.getBooleanExtra("trendCheck", false)}",
+                        "baselineRiseCheck=${source.getBooleanExtra("baselineRiseCheck", false)}",
+                        "candidateScoreCheck=${source.getBooleanExtra("candidateScoreCheck", false)}",
+                        "smoothedScoreCheck=${source.getBooleanExtra("smoothedScoreCheck", false)}",
+                        "corroborationCheck=${source.getBooleanExtra("corroborationCheck", false)}",
+                        "sustainedCheck=${source.getBooleanExtra("sustainedCheck", false)}",
+                        "requiredConfirmations=${source.getIntExtra("requiredConfirmations", 0)}",
+                        "smoothedPreScore=${source.getDoubleExtra("smoothedPreScore", 0.0)}",
+                        "baselineRise=${source.getDoubleExtra("baselineRise", 0.0)}",
+                        "captureFrames=${source.getLongExtra("captureFrames", 0L)}",
+                        "processedFrames=${source.getLongExtra("processedFrames", 0L)}",
+                        "queueReplacements=${source.getLongExtra("queueReplacements", 0L)}",
+                        "captureFrameErrors=${source.getLongExtra("captureFrameErrors", 0L)}",
+                        "processingFrameErrors=${source.getLongExtra("processingFrameErrors", 0L)}",
+                        "frameProcessingMs=${source.getLongExtra("frameProcessingMs", 0L)}",
+                        "frameQueueDelayMs=${source.getLongExtra("frameQueueDelayMs", 0L)}"
+                    ).joinToString(";")
                 )
             )
             if (visualSamples.size % 20 == 0) {
@@ -216,14 +284,37 @@ class AviatorVideoReplayActivity : Activity() {
         hideIndicatorOverlayForCleanReplay()
         statusText.text =
             "Start the monitor first. Select a recording, then play it at normal speed."
+
+        // Instrumentation-only entry point: the video is still rendered in this
+        // Activity and observed by the normal MediaProjection/ImageReader pipeline.
+        val automatedVideoPath = intent?.getStringExtra(EXTRA_TEST_VIDEO_PATH)
+        if (!automatedVideoPath.isNullOrBlank()) {
+            val testVideo = java.io.File(automatedVideoPath)
+            automatedReportPath = intent.getStringExtra(EXTRA_TEST_REPORT_PATH)
+            recordingName = testVideo.name
+            redPositions.clear()
+            visualSamples.clear()
+            endPositions.clear()
+            intent.getLongArrayExtra(EXTRA_TEST_FLYAWAY_POSITIONS_MS)
+                ?.forEach { endPositions.add(it.coerceAtLeast(0L)) }
+            lastVisualVideoMs = Long.MIN_VALUE
+            playbackAnchors.clear()
+            if (testVideo.isFile && testVideo.length() > 0L) {
+                statusText.text = "Loading real recording ${testVideo.name}…"
+                video.setVideoPath(testVideo.absolutePath)
+            } else {
+                val message = "Real-video fixture is missing or empty: ${testVideo.absolutePath}"
+                statusText.text = message
+                publishAutomatedReplayEvent("ERROR", message)
+            }
+        }
     }
 
     private fun buildInterface() {
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
-        video = VideoView(this)
-        video.setBackgroundColor(Color.BLACK)
+        video = ReplayTextureVideoView(this)
         video.setOnClickListener { toggleControls() }
         root.addView(
             video,
@@ -288,7 +379,7 @@ class AviatorVideoReplayActivity : Activity() {
 
         video.setOnPreparedListener { player: MediaPlayer ->
             player.isLooping = false
-            player.setVolume(0f, 0f)
+            player.setVolume(1f, 1f)
             videoReady = true
             videoStarted = true
             redLatched = false
@@ -300,14 +391,38 @@ class AviatorVideoReplayActivity : Activity() {
             handler.removeCallbacks(playbackTicker)
             handler.post(playbackTicker)
             scheduleHideControls()
+            publishAutomatedReplayEvent("STARTED", "durationMs=${video.duration}", video.duration.toLong())
         }
         video.setOnCompletionListener {
             handler.removeCallbacks(playbackTicker)
             statusText.text = "Playback finished. Export the timing report."
+            val reportPath = automatedReportPath
+            if (!reportPath.isNullOrBlank()) {
+                try {
+                    val report = java.io.File(reportPath)
+                    report.parentFile?.mkdirs()
+                    report.writeText(buildCsv())
+                    publishAutomatedReplayEvent(
+                        "COMPLETED",
+                        "report=${report.absolutePath}; redEvents=${redPositions.size}; " +
+                            "flyawayMarkers=${endPositions.size}; visualSamples=${visualSamples.size}",
+                        video.duration.toLong()
+                    )
+                } catch (failure: Throwable) {
+                    publishAutomatedReplayEvent(
+                        "ERROR",
+                        "Could not write automated replay report: ${failure.javaClass.simpleName}: ${failure.message}"
+                    )
+                }
+            } else {
+                publishAutomatedReplayEvent("COMPLETED", "Playback finished without an automated report path.")
+            }
             showControls()
         }
         video.setOnErrorListener { _, what, extra ->
-            statusText.text = "Video playback error ($what/$extra). Try another MP4."
+            val message = "Video playback error ($what/$extra). Try another MP4."
+            statusText.text = message
+            publishAutomatedReplayEvent("ERROR", message)
             showControls()
             true
         }
@@ -493,7 +608,7 @@ class AviatorVideoReplayActivity : Activity() {
             "graph_red_vertical_center," +
             "blue_glow_coverage,purple_glow_coverage,bright_coverage,mean_luminance," +
             "luminance_spread,edge_activity,red_coverage_delta,red_extent_delta," +
-            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state\n")
+            "glow_coverage_delta,luminance_delta,edge_activity_delta,ui_visual_state,diagnostic\n")
         visualSamples.sortedBy { it.videoMs }.forEach { sample ->
             out.append("SAMPLE,").append(csv(recordingName)).append(',')
                 .append(sample.videoMs).append(',').append(sample.roundElapsedMs).append(',')
@@ -525,7 +640,8 @@ class AviatorVideoReplayActivity : Activity() {
                 .append(decimal(sample.glowCoverageDelta)).append(',')
                 .append(decimal(sample.luminanceDelta)).append(',')
                 .append(decimal(sample.edgeActivityDelta)).append(',')
-                .append(csv(sample.uiVisualState)).append('\n')
+                .append(csv(sample.uiVisualState)).append(',')
+                .append(csv(sample.diagnostic)).append('\n')
         }
         return out.toString()
     }
@@ -575,6 +691,21 @@ class AviatorVideoReplayActivity : Activity() {
         )
     }
 
+    private fun publishAutomatedReplayEvent(
+        state: String,
+        detail: String,
+        durationMs: Long = 0L
+    ) {
+        sendBroadcast(
+            Intent(ACTION_TEST_REPLAY_EVENT)
+                .setPackage(packageName)
+                .putExtra(EXTRA_TEST_REPLAY_STATE, state)
+                .putExtra(EXTRA_TEST_REPLAY_NAME, recordingName)
+                .putExtra(EXTRA_TEST_REPLAY_DETAIL, detail)
+                .putExtra(EXTRA_TEST_REPLAY_DURATION_MS, durationMs)
+        )
+    }
+
     private fun formatTime(milliseconds: Long): String {
         val total = milliseconds.coerceAtLeast(0L)
         val minutes = total / 60_000L
@@ -609,6 +740,7 @@ class AviatorVideoReplayActivity : Activity() {
         handler.removeCallbacks(playbackTicker)
         handler.removeCallbacks(hideControls)
         restoreIndicatorOverlay()
+        video.release()
         super.onDestroy()
     }
 
@@ -663,5 +795,160 @@ class AviatorVideoReplayActivity : Activity() {
         } finally {
             cursor?.close()
         }
+    }
+}
+
+
+/**
+ * Test-only player backed by TextureView rather than VideoView/SurfaceView.
+ * TextureView participates in normal app composition, so MediaProjection can
+ * observe the same real recorded frames that are visible in the replay activity.
+ */
+private class ReplayTextureVideoView(context: Context) : TextureView(context),
+    TextureView.SurfaceTextureListener {
+
+    private var sourcePath: String? = null
+    private var sourceUri: Uri? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var outputSurface: Surface? = null
+    private var preparedListener: MediaPlayer.OnPreparedListener? = null
+    private var completionListener: MediaPlayer.OnCompletionListener? = null
+    private var errorListener: MediaPlayer.OnErrorListener? = null
+
+    val isPlaying: Boolean
+        get() = try { mediaPlayer?.isPlaying == true } catch (_: IllegalStateException) { false }
+
+    val currentPosition: Int
+        get() = try { mediaPlayer?.currentPosition ?: 0 } catch (_: IllegalStateException) { 0 }
+
+    val duration: Int
+        get() = try { mediaPlayer?.duration ?: 0 } catch (_: IllegalStateException) { 0 }
+
+    init {
+        surfaceTextureListener = this
+        keepScreenOn = true
+    }
+
+    fun setOnPreparedListener(listener: MediaPlayer.OnPreparedListener) {
+        preparedListener = listener
+    }
+
+    fun setOnCompletionListener(listener: MediaPlayer.OnCompletionListener) {
+        completionListener = listener
+    }
+
+    fun setOnErrorListener(listener: MediaPlayer.OnErrorListener) {
+        errorListener = listener
+    }
+
+    fun setVideoPath(path: String) {
+        releasePlayer()
+        sourcePath = path
+        sourceUri = null
+        prepareWhenSurfaceReady()
+    }
+
+    fun setVideoURI(uri: Uri) {
+        releasePlayer()
+        sourcePath = null
+        sourceUri = uri
+        prepareWhenSurfaceReady()
+    }
+
+    fun start() {
+        try { mediaPlayer?.start() } catch (_: IllegalStateException) {}
+    }
+
+    fun pause() {
+        try { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() } catch (_: IllegalStateException) {}
+    }
+
+    fun seekTo(positionMs: Int) {
+        try { mediaPlayer?.seekTo(positionMs.coerceAtLeast(0)) } catch (_: IllegalStateException) {}
+    }
+
+    fun release() {
+        sourcePath = null
+        sourceUri = null
+        releasePlayer()
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        prepareWhenSurfaceReady()
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        fitVideoToView()
+    }
+
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        releasePlayer()
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+
+    private fun prepareWhenSurfaceReady() {
+        if (!isAvailable || mediaPlayer != null) return
+        if (sourcePath.isNullOrBlank() && sourceUri == null) return
+        val texture = surfaceTexture ?: return
+
+        val player = MediaPlayer()
+        mediaPlayer = player
+        try {
+            val surface = Surface(texture)
+            outputSurface = surface
+            player.setSurface(surface)
+            player.setOnPreparedListener { prepared ->
+                fitVideoToView()
+                preparedListener?.onPrepared(prepared)
+            }
+            player.setOnCompletionListener { completed ->
+                completionListener?.onCompletion(completed)
+            }
+            player.setOnErrorListener { failed, what, extra ->
+                errorListener?.onError(failed, what, extra) ?: false
+            }
+            val path = sourcePath
+            if (!path.isNullOrBlank()) {
+                player.setDataSource(path)
+            } else {
+                player.setDataSource(context, sourceUri!!)
+            }
+            player.prepareAsync()
+        } catch (failure: Exception) {
+            releasePlayer()
+            val handled = errorListener?.onError(
+                player, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0
+            ) ?: false
+            if (!handled) {
+                android.util.Log.e("REAL_AVIATOR_PLAYER", "TextureView player setup failed", failure)
+            }
+        }
+    }
+
+    private fun fitVideoToView() {
+        val player = mediaPlayer ?: return
+        val videoWidth = player.videoWidth
+        val videoHeight = player.videoHeight
+        if (videoWidth <= 0 || videoHeight <= 0 || width <= 0 || height <= 0) return
+        val matrix = Matrix()
+        matrix.setRectToRect(
+            RectF(0f, 0f, videoWidth.toFloat(), videoHeight.toFloat()),
+            RectF(0f, 0f, width.toFloat(), height.toFloat()),
+            Matrix.ScaleToFit.CENTER
+        )
+        setTransform(matrix)
+    }
+
+    private fun releasePlayer() {
+        val player = mediaPlayer
+        mediaPlayer = null
+        try { player?.setOnPreparedListener(null) } catch (_: Throwable) {}
+        try { player?.setOnCompletionListener(null) } catch (_: Throwable) {}
+        try { player?.setOnErrorListener(null) } catch (_: Throwable) {}
+        try { player?.release() } catch (_: Throwable) {}
+        try { outputSurface?.release() } catch (_: Throwable) {}
+        outputSurface = null
     }
 }

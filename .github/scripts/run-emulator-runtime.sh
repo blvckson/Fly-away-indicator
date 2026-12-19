@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Only retry transient Maven Central HTTP 429s. A failed instrumentation assertion
-# is a real test failure and must be reported immediately, not rerun four times.
+# Retry only transient Maven Central HTTP 429s. Real emulator assertions should
+# fail immediately and remain visible in the GitHub Actions logs.
 run_gradle_with_retry() {
   local attempt=1
   local log_file
@@ -25,41 +25,49 @@ run_gradle_with_retry() {
   return 1
 }
 
-# Install both APKs first; appops cannot target a package before Android
-# has registered its UID on the emulator.
+# Install the real app and its instrumentation APK. The instrumentation test
+# plays the supplied footage visibly on the Android 8.1 emulator while the
+# production MediaProjection/ImageReader monitor observes the rendered frames.
 run_gradle_with_retry installDebug installDebugAndroidTest
 adb shell pm path com.blvckson.flyawayindicator
 adb shell pm path com.blvckson.flyawayindicator.test
 adb shell appops set com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW allow
 adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 
-# The APKs are already installed, so avoid another install that could disturb
-# the overlay permission while the instrumentation runner starts.
-mkdir -p app/build/reports/androidTests/connected app/build/reports/aviator-timing
+mkdir -p app/build/reports/androidTests/connected app/build/reports/real-aviator
 adb logcat -c || true
+# Keep both instrumentation classes in ONE AndroidJUnitRunner invocation.
+# A second connectedDebugAndroidTest task can uninstall/reinstall the target app,
+# which resets SYSTEM_ALERT_WINDOW to MODE_DEFAULT (the previous failure).
+# Both smoke and real-footage replay run after the single app-op grant above.
 set +e
-run_gradle_with_retry connectedDebugAndroidTest -x installDebug -x installDebugAndroidTest
+run_gradle_with_retry connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.AppRuntimeSmokeTest,com.blvckson.flyawayindicator.RealAviatorVideoReplayTest
 test_result=$?
 set -e
 
-adb pull /sdcard/aviator-replay-failure.png app/build/reports/androidTests/connected/aviator-replay-failure.png || true
+# Export the per-recording telemetry and aggregate table before the emulator is
+# shut down. The real MP4 test assets are required and bundled with the instrumentation APK.
+adb logcat -d -v threadtime > app/build/reports/real-aviator/android-logcat.txt || true
+grep -F "REAL_AVIATOR_VIDEO_RESULT" app/build/reports/real-aviator/android-logcat.txt \
+  > app/build/reports/real-aviator/result-lines.txt || true
+# The app is stopped by AndroidJUnitRunner after the test completes, so
+# run-as cannot reliably read targetContext.filesDir here. The instrumentation
+# test logs its completed report lines before teardown; extract those instead.
+adb logcat -d -v raw -s REAL_AVIATOR_TELEMETRY:I \
+  > app/build/reports/real-aviator/frame-telemetry.csv || true
+adb logcat -d -v raw -s REAL_AVIATOR_SUMMARY:I \
+  > app/build/reports/real-aviator/summary.csv || true
+adb logcat -d -v raw -s REAL_AVIATOR_VIDEO_RESULT:I \
+  > app/build/reports/real-aviator/result-lines.txt || true
 
-# Capture the instrumentation process' per-round measurements before the
-# emulator is shut down. The Gradle connected-test task may uninstall the
-# target package after completion, so run-as against app-private files is only
-# a best-effort fallback; logcat remains available after the app is removed.
-adb logcat -d -v threadtime > app/build/reports/aviator-timing/android-logcat.txt || true
-grep -F "AVIATOR_REPLAY_RESULT" app/build/reports/aviator-timing/android-logcat.txt \
-  > app/build/reports/aviator-timing/warning-timing-results.txt || true
+if [[ ! -s app/build/reports/real-aviator/frame-telemetry.csv ]]; then
+  printf '%s\\n' "No REAL_AVIATOR_TELEMETRY lines were exported; inspect instrumentation logs." \
+    > app/build/reports/real-aviator/frame-telemetry.csv
+fi
 
-# Keep a raw copy of the app-private CSV if the package is still installed.
-adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing.csv \
-  > app/build/reports/aviator-timing/warning-timing.csv 2>/dev/null || true
-adb exec-out run-as com.blvckson.flyawayindicator cat files/test-reports/warning-timing-summary.txt \
-  > app/build/reports/aviator-timing/warning-timing-summary.txt 2>/dev/null || true
-
-if [[ ! -s app/build/reports/aviator-timing/warning-timing-results.txt ]]; then
-  printf '%s\\n' "No AVIATOR_REPLAY_RESULT lines found in emulator logcat." \
-    > app/build/reports/aviator-timing/warning-timing-results.txt
+if [[ ! -s app/build/reports/real-aviator/result-lines.txt ]]; then
+  printf '%s\\n' "No REAL_AVIATOR_VIDEO_RESULT lines found. Check the real-video instrumentation failure above." \
+    > app/build/reports/real-aviator/result-lines.txt
 fi
 exit "$test_result"

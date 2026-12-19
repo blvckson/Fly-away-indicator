@@ -638,8 +638,24 @@ class ScreenMonitorService : Service() {
         var debugCandidate=0.0
         var debugEvidence=false
         var debugIndependentSignals=0
+        var debugScoringActive=false
+        var debugWarningPathReady=false
+        var debugTrendCheck=false
+        var debugBaselineRiseCheck=false
+        var debugCandidateScoreCheck=false
+        var debugSmoothedScoreCheck=false
+        var debugCorroborationCheck=false
+        var debugSustainedCheck=false
+        var debugRequiredConfirmations=0
+        var debugBaselineRise=0.0
+        var debugSmoothedPreScore=indicatorPreScore
+        var debugUltraShortPathReady=false
+        var debugFastShortPathReady=false
+        var debugNormalPathReady=false
+        var debugLongPathReady=false
 
         if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition && !roundResultLayoutVisible){
+            debugScoringActive=true
             indicatorFrames++
             // Keep trend samples strictly within this confirmed round. The opening
             // frame is retained instead of being discarded by the BLACK -> GREEN reset.
@@ -754,6 +770,11 @@ class ScreenMonitorService : Service() {
                 indicatorFlightProgress >= 0.08
             val warningPathReady = !roundResumed &&
                 (ultraShortPathReady || fastShortPathReady || normalPathReady || longPathReady)
+            debugWarningPathReady=warningPathReady
+            debugUltraShortPathReady=ultraShortPathReady
+            debugFastShortPathReady=fastShortPathReady
+            debugNormalPathReady=normalPathReady
+            debugLongPathReady=longPathReady
             val useFastShortThresholds =
                 fastShortPathReady && !normalPathReady && !useUltraShortThresholds
 
@@ -770,6 +791,7 @@ class ScreenMonitorService : Service() {
             }
             indicatorPreScore=if(indicatorFrames==1) candidate
                 else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
+            debugSmoothedPreScore=indicatorPreScore
 
             // The requested six checks are independent warning requirements:
             // visual trend, rise above the opening baseline, candidate score,
@@ -777,6 +799,7 @@ class ScreenMonitorService : Service() {
             // The first five are scored for each round class using its existing
             // Build-74 calibration; the sixth is the existing confirmation hold.
             val baselineRise = candidate - indicatorBaselineScore
+            debugBaselineRise=baselineRise
             val trendCheck = when {
                 isLongRound -> signals.trend >= 0.58
                 useUltraShortThresholds -> signals.trend >= 0.62
@@ -802,6 +825,10 @@ class ScreenMonitorService : Service() {
                 else -> indicatorPreScore >= max(0.40, indicatorBaselineScore + 0.05)
             }
 
+            debugTrendCheck=trendCheck
+            debugBaselineRiseCheck=baselineRiseCheck
+            debugCandidateScoreCheck=candidateScoreCheck
+            debugSmoothedScoreCheck=smoothedScoreCheck
             val corroborationCheck = if (isLongRound) {
                 val longTrend = signals.trend >= 0.58
                 val longCentral = signals.central >= 0.10
@@ -844,6 +871,7 @@ class ScreenMonitorService : Service() {
                     pairedEvidence
             }
 
+            debugCorroborationCheck=corroborationCheck
             val evidenceBuilding = warningPathReady &&
                 PreFlyAwayWarningGate.isEvidenceBuilding(
                     visualTrend = trendCheck,
@@ -866,12 +894,14 @@ class ScreenMonitorService : Service() {
                 longRound=isLongRound,
                 ultraShortRound=useUltraShortThresholds
             )
+            debugRequiredConfirmations=requiredConfirmations
             indicatorPreHold=if(isLongRound)
                 PreFlyTiming.updatedLongRoundHold(indicatorPreHold,evidenceBuilding)
             else
                 PreFlyTiming.updatedHold(indicatorPreHold,evidenceBuilding)
 
             val sustainedCheck = indicatorPreHold >= requiredConfirmations
+            debugSustainedCheck=sustainedCheck
             val preEvidence = warningPathReady && PreFlyAwayWarningGate.isTriggered(
                 visualTrend = trendCheck,
                 baselineRise = baselineRiseCheck,
@@ -1046,6 +1076,21 @@ class ScreenMonitorService : Service() {
                     .putExtra("uiVisualState",textEvidence.visualUiLine())
                     .putExtra("candidate",debugCandidate)
                     .putExtra("baselineScore",indicatorBaselineScore)
+                    .putExtra("smoothedPreScore",debugSmoothedPreScore)
+                    .putExtra("baselineRise",debugBaselineRise)
+                    .putExtra("warningScoringActive",debugScoringActive)
+                    .putExtra("warningPathReady",debugWarningPathReady)
+                    .putExtra("ultraShortPathReady",debugUltraShortPathReady)
+                    .putExtra("fastShortPathReady",debugFastShortPathReady)
+                    .putExtra("normalPathReady",debugNormalPathReady)
+                    .putExtra("longPathReady",debugLongPathReady)
+                    .putExtra("trendCheck",debugTrendCheck)
+                    .putExtra("baselineRiseCheck",debugBaselineRiseCheck)
+                    .putExtra("candidateScoreCheck",debugCandidateScoreCheck)
+                    .putExtra("smoothedScoreCheck",debugSmoothedScoreCheck)
+                    .putExtra("corroborationCheck",debugCorroborationCheck)
+                    .putExtra("sustainedCheck",debugSustainedCheck)
+                    .putExtra("requiredConfirmations",debugRequiredConfirmations)
                     .putExtra("independentSignals",debugIndependentSignals)
                     .putExtra("preEvidence",debugEvidence)
                     .putExtra("preHold",indicatorPreHold)

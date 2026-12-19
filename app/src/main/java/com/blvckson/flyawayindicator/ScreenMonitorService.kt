@@ -301,6 +301,24 @@ class ScreenMonitorService : Service() {
                 }
                 frameBitmap=readyBitmap
                 capturedFrameCount++
+                // Debug-only raw ImageReader telemetry separates a black source
+                // display from a bitmap/stride conversion error. This is sampled
+                // before detector processing and does not affect frame ownership.
+                if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                    (capturedFrameCount <= 12L || capturedFrameCount % 60L == 0L)
+                ) {
+                    val centerX = (readyBitmap.width / 2).coerceIn(0, readyBitmap.width - 1)
+                    val centerY = (readyBitmap.height / 2).coerceIn(0, readyBitmap.height - 1)
+                    val centerPixel = readyBitmap.getPixel(centerX, centerY)
+                    val sampleLuma = debugSampledLuminance(readyBitmap)
+                    android.util.Log.i(
+                        "REAL_AVIATOR_RAW_CAPTURE",
+                        "n=$capturedFrameCount image=${image.width}x${image.height} " +
+                            "reader=${w}x${h} bitmap=${readyBitmap.width}x${readyBitmap.height} " +
+                            "rowStride=$row pixelStride=$stride padded=$padded " +
+                            "center=0x${Integer.toHexString(centerPixel)} meanLuma=$sampleLuma"
+                    )
+                }
                 val captured=CapturedFrame(
                     bitmap=readyBitmap,
                     width=w,
@@ -1520,6 +1538,24 @@ class ScreenMonitorService : Service() {
         thread.quitSafely()
         if(::analysisThread.isInitialized) analysisThread.quitSafely()
         super.onDestroy()
+    }
+
+    private fun debugSampledLuminance(bitmap: Bitmap): Double {
+        val stepX = (bitmap.width / 48).coerceAtLeast(1)
+        val stepY = (bitmap.height / 48).coerceAtLeast(1)
+        var sum = 0.0
+        var count = 0
+        for (y in 0 until bitmap.height step stepY) {
+            for (x in 0 until bitmap.width step stepX) {
+                val color = bitmap.getPixel(x, y)
+                val red = (color shr 16) and 255
+                val green = (color shr 8) and 255
+                val blue = color and 255
+                sum += (red * 0.299 + green * 0.587 + blue * 0.114) / 255.0
+                count++
+            }
+        }
+        return if (count == 0) 0.0 else sum / count
     }
 
     override fun onBind(intent:Intent?):IBinder?=null

@@ -315,7 +315,6 @@ class AviatorVideoReplayActivity : Activity() {
         root.setBackgroundColor(Color.BLACK)
 
         video = ReplayTextureVideoView(this)
-        video.setBackgroundColor(Color.BLACK)
         video.setOnClickListener { toggleControls() }
         root.addView(
             video,
@@ -827,7 +826,6 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
 
     init {
         surfaceTextureListener = this
-        setBackgroundColor(Color.BLACK)
         keepScreenOn = true
     }
 

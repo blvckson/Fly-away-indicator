@@ -1,6 +1,7 @@
 package com.blvckson.flyawayindicator
 
 import android.app.ActivityManager
+import android.graphics.Bitmap
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -170,6 +171,29 @@ class RealAviatorVideoReplayTest {
                 assertNotNull("$assetName did not start video playback: ${events.takeLast(8)}", started)
 
                 val clipDuration = started!!.durationMs
+                // Save a true emulator screenshot while the real recording is visible.
+                // This distinguishes a player-rendering failure from a MediaProjection
+                // capture failure when the detector telemetry contains dark frames.
+                SystemClock.sleep(1_000L)
+                val visibleScreen = device.takeScreenshot()
+                if (visibleScreen != null) {
+                    val screenshotFile = File(
+                        reportsDir,
+                        assetName.removeSuffix(".mp4") + "-visible-screen.png"
+                    )
+                    screenshotFile.outputStream().use { output ->
+                        visibleScreen.compress(Bitmap.CompressFormat.PNG, 100, output)
+                    }
+                    android.util.Log.i(
+                        "REAL_AVIATOR_SCREENSHOT",
+                        "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
+                            "meanLuminance=${meanLuminance(visibleScreen)} file=${screenshotFile.absolutePath}"
+                    )
+                    visibleScreen.recycle()
+                } else {
+                    android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "No screenshot returned for $assetName")
+                }
+
                 val completed = waitForEvent(events, eventStartIndex, assetName, "COMPLETED", clipDuration + 45_000L)
                 val error = events.drop(eventStartIndex).firstOrNull {
                     it.name == assetName && it.state == "ERROR"
@@ -239,6 +263,24 @@ class RealAviatorVideoReplayTest {
             target.stopService(Intent(target, ScreenMonitorService::class.java))
             mainScenario?.close()
         }
+    }
+
+    private fun meanLuminance(bitmap: Bitmap): Double {
+        val stepX = (bitmap.width / 64).coerceAtLeast(1)
+        val stepY = (bitmap.height / 64).coerceAtLeast(1)
+        var sum = 0.0
+        var count = 0
+        for (y in 0 until bitmap.height step stepY) {
+            for (x in 0 until bitmap.width step stepX) {
+                val pixel = bitmap.getPixel(x, y)
+                val red = (pixel shr 16) and 0xFF
+                val green = (pixel shr 8) and 0xFF
+                val blue = pixel and 0xFF
+                sum += (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255.0
+                count++
+            }
+        }
+        return if (count == 0) 0.0 else sum / count
     }
 
     private fun copyAsset(context: Context, asset: String, destinationDir: File): File {

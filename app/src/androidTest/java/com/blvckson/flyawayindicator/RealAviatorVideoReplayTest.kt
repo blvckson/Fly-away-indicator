@@ -102,6 +102,10 @@ class RealAviatorVideoReplayTest {
             "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,red_events,missed_markers,extra_red_events,visual_samples,raw_report\n"
         )
 
+        // Playback/telemetry alone is not a successful warning test: every
+        // annotated FLEW AWAY marker must have exactly one preceding RED.
+        val accuracyFailures = mutableListOf<String>()
+
         try {
             mainScenario = ActivityScenario.launch(MainActivity::class.java)
             mainScenario.onActivity { activity ->
@@ -260,6 +264,13 @@ class RealAviatorVideoReplayTest {
                         "missed=$missedCount extra=$extraCount visualSamples=$sampleCount"
                 )
 
+                if (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0) {
+                    accuracyFailures.add(
+                        "$assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
+                            "missed=$missedCount, extra=$extraCount"
+                    )
+                }
+
                 device.pressBack()
                 SystemClock.sleep(600L)
                 target.startService(
@@ -274,6 +285,12 @@ class RealAviatorVideoReplayTest {
                 android.util.Log.i("REAL_AVIATOR_SUMMARY", line)
             }
             assertTrue("No real-video replay summary was written.", summaryFile.length() > 100L)
+            assertTrue(
+                "REAL AVIATOR WARNING ACCURACY FAILED — each annotated round needs exactly " +
+                    "one RED before its FLEW AWAY marker and no extra RED events: " +
+                    accuracyFailures.joinToString("; "),
+                accuracyFailures.isEmpty()
+            )
         } finally {
             try { target.unregisterReceiver(replayReceiver) } catch (_: Throwable) {}
             target.stopService(Intent(target, ScreenMonitorService::class.java))

@@ -68,9 +68,10 @@ class RealAviatorVideoReplayTest {
         )
 
         val fixtures = listOf(
-            Fixture("real_aviator/massive100x.mp4", 68_000L, longArrayOf(5_200L), "portrait-mobile"),
-            Fixture("real_aviator/strategy.mp4", 246_000L, longArrayOf(8_000L), "portrait-mobile"),
-            Fixture("real_aviator/bigwin.mp4", 81_000L, longArrayOf(3_600L), "landscape-browser")
+            // Full-round excerpts verified against the original user recordings.
+            Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(29_500L), "portrait-mobile"),
+            Fixture("real_aviator/strategy.mp4", 220_000L, longArrayOf(34_000L), "portrait-mobile"),
+            Fixture("real_aviator/bigwin.mp4", 48_000L, longArrayOf(21_300L), "landscape-browser")
         )
 
         val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
@@ -155,9 +156,10 @@ class RealAviatorVideoReplayTest {
                     metadata.release()
                 }
                 assertTrue(
-                    "$assetName is not a valid 15-second MP4 fixture (duration=${clipDurationMs}ms). " +
-                        "Replace all three files using real-aviator-emulator-fixtures-fixed.zip.",
-                    clipDurationMs in 14_000L..16_000L
+                    "$assetName is not a full-round MP4 fixture (duration=${clipDurationMs}ms). " +
+                        "The test requires 28–37 second annotated rounds from " +
+                        "real-aviator-full-round-fixtures-160px.zip.",
+                    clipDurationMs in 27_500L..37_500L
                 )
                 android.util.Log.i(
                     "REAL_AVIATOR_FIXTURE",

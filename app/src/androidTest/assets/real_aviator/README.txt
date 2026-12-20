@@ -1,22 +1,10 @@
-Real Aviator emulator fixture inputs
+Full-round Aviator emulator fixture inputs
 
-These are 15-second excerpts from the three original user-supplied gameplay videos,
-not synthetic or AI-generated screens. They are encoded for reliable playback on
-the Android 8.1 emulator: H.264 Baseline, yuv420p, 2 fps, no audio, fast-start MP4.
-To keep the instrumentation APK small, excerpts are scaled to 96–160 pixels wide
-(portrait aspect ratios retained; the landscape clip is letterboxed to 16:9).
+These are continuous, manually reviewed round excerpts from the three original user-supplied gameplay recordings. Each clip includes its flight and the first visible FLEW AWAY result marker. They are encoded for Android 8.1 emulator playback (H.264 Baseline, yuv420p, no audio).
 
 Source offsets and manually checked first visible FLEW AWAY positions:
-  massive100x.mp4  source +68s   marker +5.2s
-  strategy.mp4     source +246s  marker +8.0s
-  bigwin.mp4       source +81s   marker +3.6s
+  massive100x.mp4  source +20s   marker +29.5s   clip duration 32s
+  strategy.mp4     source +220s  marker +34.0s   clip duration 36.917s
+  bigwin.mp4       source +48s   marker +21.3s   clip duration 28s
 
-Replace all three files in this directory together using
-real-aviator-emulator-fixtures-android81.zip. The test checks every MP4 is at least
-3 KB and has a 15-second duration before playback, so stale or truncated assets
-fail early with a useful message instead of Android's opaque MEDIA_ERROR_UNKNOWN.
-
-These compact clips verify real-video playback and display-capture pipeline ingestion.
-Their reduced resolution and 2-fps sampling are NOT suitable for detector accuracy,
-warning-timing, or round-consistency calibration. Use the original full-resolution
-recordings for final warning-timing assessment.
+The instrumentation test verifies round duration before playback and fails unless each annotated marker has exactly one RED event before it, with no additional RED event. These fixtures are a replay/diagnostic set, not proof of predictive accuracy outside the tested rounds.

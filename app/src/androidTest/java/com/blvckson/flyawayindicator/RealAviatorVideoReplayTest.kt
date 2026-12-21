@@ -77,10 +77,11 @@ class RealAviatorVideoReplayTest {
         )
 
         val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
+        val requiredAssets = setOf("massive100x.mp4", "strategy.mp4", "bigwin.mp4")
         assertTrue(
-            "Full-round real gameplay bundle is missing from app/src/androidTest/assets/real_aviator/. " +
-                "Bundled assets: $bundledAssets",
-            "full_round_fixtures.zip" in bundledAssets
+            "Full-round real gameplay clips are missing from app/src/androidTest/assets/real_aviator/. " +
+                "Required=$requiredAssets, bundled=$bundledAssets",
+            bundledAssets.containsAll(requiredAssets)
         )
 
         val events = CopyOnWriteArrayList<ReplayEvent>()
@@ -147,7 +148,7 @@ class RealAviatorVideoReplayTest {
                 // reports only opaque MEDIA_ERROR_UNKNOWN for an unreadable MP4.
                 assertTrue(
                     "$assetName fixture is incomplete (${inputFile.length()} bytes). " +
-                        "Replace all three files using real-aviator-emulator-fixtures-android81.zip.",
+                        "Replace the bundled real_aviator MP4 files with the full-round Android 8.1 fixtures.",
                     inputFile.length() >= 3_000L
                 )
                 val metadata = android.media.MediaMetadataRetriever()
@@ -245,8 +246,8 @@ class RealAviatorVideoReplayTest {
                         "$assetName|$lineIndex|$line"
                     )
                 }
-                val resultRows = reportLines.filter { it.startsWith("\\"$assetName\\\"") }
-                val rawRedCount = reportLines.count { it.matches(Regex("\\\\d+,RED,\\\\d+")) }
+                val resultRows = reportLines.filter { it.startsWith("\"$assetName\"") }
+                val rawRedCount = reportLines.count { it.matches(Regex("\\d+,RED,\\d+")) }
                 val sampleLines = reportLines.filter { it.startsWith("SAMPLE,") }
                 val sampleCount = sampleLines.size
                 val missedCount = resultRows.count { it.contains(",MISSED,") }
@@ -354,27 +355,13 @@ class RealAviatorVideoReplayTest {
 
     private fun copyAsset(context: Context, asset: String, destinationDir: File): File {
         destinationDir.mkdirs()
-        val wantedName = asset.substringAfterLast('/')
-        val destination = File(destinationDir, wantedName)
-        var found = false
-        context.assets.open("real_aviator/full_round_fixtures.zip").use { input ->
-            java.util.zip.ZipInputStream(input).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == wantedName) {
-                        destination.outputStream().use { output -> zip.copyTo(output) }
-                        found = true
-                        break
-                    }
-                    zip.closeEntry()
-                }
-            }
+        val destination = File(destinationDir, asset.substringAfterLast('/'))
+        context.assets.open(asset).use { input ->
+            destination.outputStream().use { output -> input.copyTo(output) }
         }
-        assertTrue("Test video was not present in full_round_fixtures.zip: $wantedName", found)
-        assertTrue("Test video asset was empty: $asset", destination.length() > 1_000L)
+        assertTrue("Test video asset was empty or missing: $asset", destination.isFile && destination.length() > 1_000L)
         return destination
     }
-
     private fun waitForEvent(
         events: List<ReplayEvent>,
         startIndex: Int,

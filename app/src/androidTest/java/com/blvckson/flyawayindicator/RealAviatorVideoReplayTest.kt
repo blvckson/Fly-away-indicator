@@ -78,8 +78,9 @@ class RealAviatorVideoReplayTest {
 
         val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
         assertTrue(
-            "Required real MP4 footage is missing from app/src/androidTest/assets/real_aviator/. Bundled assets: $bundledAssets",
-            fixtures.all { it.asset.substringAfterLast('/') in bundledAssets }
+            "Full-round real gameplay bundle is missing from app/src/androidTest/assets/real_aviator/. " +
+                "Bundled assets: $bundledAssets",
+            "full_round_fixtures.zip" in bundledAssets
         )
 
         val events = CopyOnWriteArrayList<ReplayEvent>()
@@ -353,10 +354,23 @@ class RealAviatorVideoReplayTest {
 
     private fun copyAsset(context: Context, asset: String, destinationDir: File): File {
         destinationDir.mkdirs()
-        val destination = File(destinationDir, asset.substringAfterLast('/'))
-        context.assets.open(asset).use { input ->
-            destination.outputStream().use { output -> input.copyTo(output) }
+        val wantedName = asset.substringAfterLast('/')
+        val destination = File(destinationDir, wantedName)
+        var found = false
+        context.assets.open("real_aviator/full_round_fixtures.zip").use { input ->
+            java.util.zip.ZipInputStream(input).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == wantedName) {
+                        destination.outputStream().use { output -> zip.copyTo(output) }
+                        found = true
+                        break
+                    }
+                    zip.closeEntry()
+                }
+            }
         }
+        assertTrue("Test video was not present in full_round_fixtures.zip: $wantedName", found)
         assertTrue("Test video asset was empty: $asset", destination.length() > 1_000L)
         return destination
     }

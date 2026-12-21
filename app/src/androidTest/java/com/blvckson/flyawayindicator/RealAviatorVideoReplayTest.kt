@@ -41,7 +41,9 @@ class RealAviatorVideoReplayTest {
         val asset: String,
         val sourceStartMs: Long,
         val markersMs: LongArray,
-        val layout: String
+        val layout: String,
+        val minimumWarningLeadMs: Long = 350L,
+        val maximumWarningLeadMs: Long = 2_000L
     )
 
     private data class ReplayEvent(
@@ -191,10 +193,16 @@ class RealAviatorVideoReplayTest {
                 if (device.takeScreenshot(screenshotFile)) {
                     val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
                     if (visibleScreen != null) {
+                        val screenMean = meanLuminance(visibleScreen)
+                        val screenSpread = luminanceSpread(visibleScreen)
                         android.util.Log.i(
                             "REAL_AVIATOR_SCREENSHOT",
                             "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
-                                "meanLuminance=${meanLuminance(visibleScreen)} file=${screenshotFile.absolutePath}"
+                                "meanLuminance=$screenMean luminanceSpread=$screenSpread file=${screenshotFile.absolutePath}"
+                        )
+                        assertTrue(
+                            "$assetName screenshot is nearly uniform; the test video is not visibly rendered.",
+                            screenSpread >= 0.035
                         )
                         // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
                         // what Android actually displayed without pulling app-private
@@ -236,19 +244,28 @@ class RealAviatorVideoReplayTest {
                         "$assetName|$lineIndex|$line"
                     )
                 }
-                val resultRows = reportLines.filter { it.startsWith("\"$assetName\"") }
-                val rawRedCount = reportLines.count { it.matches(Regex("\\d+,RED,\\d+")) }
-                val sampleCount = reportLines.count { it.startsWith("SAMPLE,") }
+                val resultRows = reportLines.filter { it.startsWith("\\"$assetName\\\"") }
+                val rawRedCount = reportLines.count { it.matches(Regex("\\\\d+,RED,\\\\d+")) }
+                val sampleLines = reportLines.filter { it.startsWith("SAMPLE,") }
+                val sampleCount = sampleLines.size
                 val missedCount = resultRows.count { it.contains(",MISSED,") }
                 val extraCount = resultRows.sumOf { row -> row.substringAfterLast(',').toIntOrNull() ?: 0 }
+                val identitySamples = sampleLines.count { it.contains("identityConfirmed=true") }
+                val liveRoundSamples = sampleLines.count { it.contains("roundActive=true") }
+                val scoringSamples = sampleLines.count { it.contains("warningScoringActive=true") }
 
                 assertTrue("$assetName was not observed by ScreenMonitorService; visual samples=$sampleCount", sampleCount >= 6)
+                assertTrue(
+                    "$assetName did not pass live identity/round/scoring gates: " +
+                        "identity=$identitySamples roundActive=$liveRoundSamples scoring=$scoringSamples",
+                    identitySamples >= 3 && liveRoundSamples >= 3 && scoringSamples >= 3
+                )
                 assertTrue(
                     "$assetName report does not contain the annotated number of round ends. rows=$resultRows",
                     resultRows.size == fixture.markersMs.size
                 )
 
-                summary.append("\"$assetName\",")
+                                summary.append("\"$assetName\",")
                     .append(fixture.layout).append(',')
                     .append(fixture.sourceStartMs).append(',')
                     .append(clipDuration).append(',')
@@ -266,10 +283,17 @@ class RealAviatorVideoReplayTest {
                         "missed=$missedCount extra=$extraCount visualSamples=$sampleCount"
                 )
 
-                if (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0) {
+                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
+                val outOfWindowLeads = warningLeads.filter {
+                    it !in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
+                }
+                if (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
+                    warningLeads.size != fixture.markersMs.size || outOfWindowLeads.isNotEmpty()
+                ) {
                     accuracyFailures.add(
                         "$assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
-                            "missed=$missedCount, extra=$extraCount"
+                            "missed=$missedCount, extra=$extraCount, leadsMs=$warningLeads, " +
+                            "requiredLeadMs=${fixture.minimumWarningLeadMs}..${fixture.maximumWarningLeadMs}"
                     )
                 }
 
@@ -300,22 +324,31 @@ class RealAviatorVideoReplayTest {
         }
     }
 
-    private fun meanLuminance(bitmap: Bitmap): Double {
+    private fun luminanceSamples(bitmap: Bitmap): List<Double> {
         val stepX = (bitmap.width / 64).coerceAtLeast(1)
         val stepY = (bitmap.height / 64).coerceAtLeast(1)
-        var sum = 0.0
-        var count = 0
+        val values = ArrayList<Double>()
         for (y in 0 until bitmap.height step stepY) {
             for (x in 0 until bitmap.width step stepX) {
                 val pixel = bitmap.getPixel(x, y)
                 val red = (pixel shr 16) and 0xFF
                 val green = (pixel shr 8) and 0xFF
                 val blue = pixel and 0xFF
-                sum += (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255.0
-                count++
+                values.add((0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255.0)
             }
         }
-        return if (count == 0) 0.0 else sum / count
+        return values
+    }
+
+    private fun meanLuminance(bitmap: Bitmap): Double =
+        luminanceSamples(bitmap).average().takeIf { it.isFinite() } ?: 0.0
+
+    private fun luminanceSpread(bitmap: Bitmap): Double {
+        val values = luminanceSamples(bitmap)
+        if (values.size < 2) return 0.0
+        val mean = values.average()
+        val variance = values.sumOf { (it - mean) * (it - mean) } / values.size
+        return kotlin.math.sqrt(variance)
     }
 
     private fun copyAsset(context: Context, asset: String, destinationDir: File): File {

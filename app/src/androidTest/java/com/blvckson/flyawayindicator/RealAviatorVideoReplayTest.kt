@@ -162,7 +162,7 @@ class RealAviatorVideoReplayTest {
                 assertTrue(
                     "$assetName is not a full-round MP4 fixture (duration=${clipDurationMs}ms). " +
                         "The test requires 28–37 second annotated rounds from " +
-                        "real-aviator-full-round-fixtures-160px.zip.",
+                        "real-aviator-full-round-fixtures-128px.zip.",
                     clipDurationMs in 27_500L..37_500L
                 )
                 android.util.Log.i(

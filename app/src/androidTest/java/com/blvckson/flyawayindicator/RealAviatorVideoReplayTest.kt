@@ -73,7 +73,7 @@ class RealAviatorVideoReplayTest {
             // Full-round excerpts verified against the original user recordings.
             Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(29_500L), "portrait-mobile"),
             Fixture("real_aviator/strategy.mp4", 220_000L, longArrayOf(34_000L), "portrait-mobile"),
-            Fixture("real_aviator/bigwin.mp4", 48_000L, longArrayOf(21_300L), "landscape-browser")
+            Fixture("real_aviator/bigwin.mp4", 48_000L, longArrayOf(24_500L), "landscape-browser")
         )
 
         val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()

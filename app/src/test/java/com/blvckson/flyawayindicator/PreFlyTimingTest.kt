@@ -93,9 +93,16 @@ class PreFlyTimingTest {
             trend = 0.90, central = 0.20, plane = 0.01,
             movement = 0.95, multiplier = 0.01
         )
-        assertEquals(2, PreFlyTiming.evidenceCount(normalFlight))
-        // The service's corroboration gate separately requires an aircraft anomaly
-        // or multiplier-appearance change; movement alone is not that corroborator.
+        // Movement contributes to the raw count, but cannot serve as the
+        // independent behaviour corroborator for a visual-change signal.
+        assertEquals(3, PreFlyTiming.evidenceCount(normalFlight))
+        assertFalse(PreFlyTiming.hasCorroboratingEvidence(normalFlight))
+        assertTrue(PreFlyTiming.hasCorroboratingEvidence(
+            PreFlySignals(0.70, 0.0, 0.12, 0.95, 0.01)
+        ))
+        assertTrue(PreFlyTiming.hasCorroboratingEvidence(
+            PreFlySignals(0.0, 0.20, 0.01, 0.0, 0.15)
+        ))
     }
 
     @Test

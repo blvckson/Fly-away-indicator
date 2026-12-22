@@ -15,8 +15,9 @@ For an accuracy run, replace/add the corresponding full-resolution source record
 and manually annotate EVERY FLEW AWAY endpoint in each recording in the Fixture
 markersMs array in RealAviatorVideoReplayTest.kt. The markers must be strictly
 increasing, inside the clip, and there must be at least two annotated rounds per
-full-resolution recording. Each marker represents one independently audited round;
-the test does not extrapolate or invent missing marker positions.
+full-resolution recording. Marker times are clip-relative milliseconds, not source-file
+wall-clock times. Each marker represents one independently audited round; the test does
+not extrapolate or invent missing marker positions.
 
 Scoring is performed only on RED timestamps emitted by the production
 ScreenMonitorService. The annotation markers are used only by the test oracle.

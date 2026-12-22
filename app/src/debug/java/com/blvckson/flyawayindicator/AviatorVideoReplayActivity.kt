@@ -534,20 +534,25 @@ class AviatorVideoReplayActivity : Activity() {
     private fun calculateResults(): List<RoundResult> {
         val reds = redPositions.sorted()
         val ends = endPositions.sorted()
-        val used = mutableSetOf<Int>()
         var previousEnd = -1L
         return ends.mapIndexed { index, end ->
-            val candidates = reds.withIndex().filter {
-                it.index !in used && it.value > previousEnd && it.value <= end
+            // A warning belongs to a round only when it falls inside that round's
+            // accepted pre-end window. An old/early RED must not be mistaken for the
+            // alert for a later round. Additional REDs remain visible as extras.
+            val roundEvents = reds.filter {
+                it > previousEnd && it <= end
             }
-            val selected = candidates.firstOrNull()
-            if (selected != null) used.add(selected.index)
+            val validEvents = roundEvents.filter { eventMs ->
+                val leadMs = end - eventMs
+                leadMs in 350L..2_000L
+            }
+            val selected = validEvents.firstOrNull()
             previousEnd = end
             RoundResult(
                 index = index + 1,
                 endMs = end,
-                redMs = selected?.value,
-                extraReds = (candidates.size - if (selected == null) 0 else 1).coerceAtLeast(0)
+                redMs = selected,
+                extraReds = (roundEvents.size - if (selected == null) 0 else 1).coerceAtLeast(0)
             )
         }
     }

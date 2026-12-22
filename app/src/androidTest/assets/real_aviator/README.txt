@@ -1,10 +1,26 @@
-Full-round Aviator emulator fixture inputs
+Real Aviator emulator diagnostic fixtures
 
-These are continuous excerpts from the three original user-supplied gameplay recordings. Each clip contains a full flight through the first visible FLEW AWAY result marker. They are encoded for Android 8.1 emulator playback using H.264 Constrained Baseline, yuv420p, no audio, 128 px width and 5 fps.
+These three bundled MP4 files are short diagnostic excerpts from the original user-supplied
+recordings. They are not full-round or timing-calibration footage. They are stored at
+low resolution (approximately 96–160 pixels wide) and 2 fps to keep the instrumentation
+APK small and compatible with the Android 8.1 emulator.
 
-Source offsets and manually reviewed first visible FLEW AWAY positions:
-  massive100x.mp4  source +20.0s   marker +29.5s   duration 32.0s
-  strategy.mp4     source +220.0s  marker +34.0s   duration 36.9s
-  bigwin.mp4       source +48.0s   marker +24.5s   duration 28.0s
+Each clip has its own duration. The instrumentation test reads the duration from the MP4
+metadata and validates each manually marked FLEW AWAY position against that clip's own
+timeline. It must not assume that all Aviator rounds, or all test clips, have equal
+length.
 
-The marker is the visible round-end label, not a predicted warning time. The replay must produce exactly one RED event 350–2,000 ms before each marker, with no extra RED events. A pass applies only to these three recordings and does not prove future-round prediction or guarantee cash-out timing.
+Source offsets and local fly-away marker positions:
+  massive100x.mp4  source +68s   marker +5.2s
+  strategy.mp4     source +246s  marker +8.0s
+  bigwin.mp4       source +81s   marker +3.6s
+
+These excerpts are useful only for checking basic video playback, capture-path operation,
+round-state transitions and diagnostic telemetry. Their reduced resolution and frame
+rate are insufficient for reliable aircraft recognition or warning-time calibration.
+
+Final detector validation must replay the original, uncompressed user recordings at
+their source frame rate and resolution, with every observed round independently
+annotated. A valid accuracy pass requires exactly one RED warning inside the agreed
+pre-end lead window for every annotated round, no missed rounds and no duplicate RED
+events. A successful APK compilation or playback test alone is not an accuracy pass.

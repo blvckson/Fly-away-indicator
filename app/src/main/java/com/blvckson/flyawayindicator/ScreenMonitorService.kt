@@ -1420,12 +1420,14 @@ class ScreenMonitorService : Service() {
     override fun onDestroy(){
         try{unregisterReceiver(debugCommandReceiver)}catch(_:Throwable){}
         try{finishRound()}catch(_:Throwable){}
-        // Stop accepting callbacks and wait for any in-flight plane-buffer copy
-        // to finish before releasing the VirtualDisplay, ImageReader or projection.
-        // Closing any of these while copyPixelsFromBuffer() is running can free
-        // native image memory underneath memcpy and crash the service process.
+        // Mark closing before waiting for the current callback's lock. Any callback
+        // already queued behind it will see the flag and return without acquiring
+        // a new native Image.
+        captureClosing=true
+        // Wait for any in-flight plane-buffer copy to finish before releasing the
+        // VirtualDisplay, ImageReader or projection. Closing one of these while
+        // copyPixelsFromBuffer() is running can free native memory under memcpy.
         synchronized(captureLifecycleLock) {
-            captureClosing=true
             try{reader?.setOnImageAvailableListener(null,null)}catch(_:Throwable){}
             try{captureVirtualDisplay?.release()}catch(_:Throwable){}
             captureVirtualDisplay=null

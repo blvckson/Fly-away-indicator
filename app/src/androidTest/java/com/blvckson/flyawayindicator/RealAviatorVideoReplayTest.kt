@@ -105,7 +105,7 @@ class RealAviatorVideoReplayTest {
         val reportsDir = File(target.filesDir, "test-reports/real-aviator").apply { mkdirs() }
         val summaryFile = File(reportsDir, "emulator-real-video-results.csv")
         val summary = StringBuilder(
-            "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,red_events,missed_markers,extra_red_events,visual_samples,raw_report\n"
+            "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,accuracy_eligible,red_events,missed_markers,extra_red_events,visual_samples,raw_report\n"
         )
 
         // Playback/telemetry alone is not a successful warning test: every
@@ -154,13 +154,38 @@ class RealAviatorVideoReplayTest {
                     inputFile.length() >= 3_000L
                 )
                 val metadata = android.media.MediaMetadataRetriever()
-                val clipDurationMs = try {
+                val metadataValues = try {
                     metadata.setDataSource(inputFile.absolutePath)
-                    metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull() ?: 0L
+                    Triple(
+                        metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull() ?: 0L,
+                        metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                            ?.toIntOrNull() ?: 0,
+                        metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                            ?.toIntOrNull() ?: 0
+                    )
                 } finally {
                     metadata.release()
                 }
+                val clipDurationMs = metadataValues.first
+                val sourceWidth = metadataValues.second
+                val sourceHeight = metadataValues.third
+                // The bundled 96–160 px / 2 fps excerpts are useful for playback and
+                // capture-path diagnostics only. Accuracy gates are enabled only for
+                // genuine source-resolution recordings.
+                val accuracyEligible = maxOf(sourceWidth, sourceHeight) >= 720 &&
+                    minOf(sourceWidth, sourceHeight) >= 400
+                if (accuracyEligible) {
+                    assertTrue(
+                        "$assetName is full-resolution but has fewer than two manually annotated rounds. " +
+                            "Add every FLEW AWAY position to markersMs; one marker per video is not an all-round test.",
+                        fixture.markersMs.size >= 2
+                    )
+                }
+                assertTrue(
+                    "$assetName round-end markers must be strictly increasing: ${fixture.markersMs.contentToString()}",
+                    fixture.markersMs.toList().zipWithNext().all { it.first < it.second }
+                )
                 assertTrue(
                     "$assetName has an invalid or unreadable MP4 duration (${clipDurationMs}ms).",
                     clipDurationMs > 0L
@@ -172,7 +197,8 @@ class RealAviatorVideoReplayTest {
                 )
                 android.util.Log.i(
                     "REAL_AVIATOR_FIXTURE",
-                    "name=$assetName bytes=${inputFile.length()} durationMs=$clipDurationMs " +
+                    "name=$assetName bytes=${inputFile.length()} size=${sourceWidth}x${sourceHeight} " +
+                        "durationMs=$clipDurationMs accuracyEligible=$accuracyEligible " +
                         "markersMs=${fixture.markersMs.contentToString()}"
                 )
                 val reportFile = File(reportsDir, assetName.removeSuffix(".mp4") + "-timing.csv")
@@ -265,53 +291,78 @@ class RealAviatorVideoReplayTest {
                     )
                 }
                 val resultRows = reportLines.filter { it.startsWith("\"$assetName\"") }
-                val rawRedCount = reportLines.count { it.matches(Regex("\\d+,RED,\\d+")) }
+                val redPositions = reportLines
+                    .filter { it.matches(Regex("\\d+,RED,\\d+")) }
+                    .mapNotNull { it.substringAfterLast(',').toLongOrNull() }
+                    .sorted()
+                val rawRedCount = redPositions.size
                 val sampleLines = reportLines.filter { it.startsWith("SAMPLE,") }
                 val sampleCount = sampleLines.size
-                val missedCount = resultRows.count { it.contains(",MISSED,") }
-                val extraCount = resultRows.sumOf { row -> row.substringAfterLast(',').toIntOrNull() ?: 0 }
+                val roundAudit = auditAnnotatedRounds(
+                    fixture.markersMs.toList(),
+                    redPositions,
+                    fixture.minimumWarningLeadMs,
+                    fixture.maximumWarningLeadMs
+                )
+                val missedCount = roundAudit.count { it.warningLeadMs == null }
+                val trailingRedCount = fixture.markersMs.lastOrNull()?.let { lastEnd ->
+                    redPositions.count { it > lastEnd }
+                } ?: redPositions.size
+                val extraCount = roundAudit.sumOf { it.extraRedEvents } + trailingRedCount
+                val warningLeads = roundAudit.mapNotNull { it.warningLeadMs }
                 val identitySamples = sampleLines.count { it.contains("identityConfirmed=true") }
                 val liveRoundSamples = sampleLines.count { it.contains("roundActive=true") }
                 val scoringSamples = sampleLines.count { it.contains("warningScoringActive=true") }
 
                 assertTrue("$assetName was not observed by ScreenMonitorService; visual samples=$sampleCount", sampleCount >= 6)
-                assertTrue(
-                    "$assetName did not pass live identity/round/scoring gates: " +
-                        "identity=$identitySamples roundActive=$liveRoundSamples scoring=$scoringSamples",
-                    identitySamples >= 3 && liveRoundSamples >= 3 && scoringSamples >= 3
-                )
+                if (accuracyEligible) {
+                    assertTrue(
+                        "$assetName did not pass live identity/round/scoring gates: " +
+                            "identity=$identitySamples roundActive=$liveRoundSamples scoring=$scoringSamples",
+                        identitySamples >= 3 && liveRoundSamples >= 3 && scoringSamples >= 3
+                    )
+                } else {
+                    android.util.Log.i(
+                        "REAL_AVIATOR_ACCURACY_SKIPPED",
+                        "$assetName is diagnostic-only (${sourceWidth}x${sourceHeight}); " +
+                            "playback/capture checked, but no warning-accuracy claim is made."
+                    )
+                }
                 assertTrue(
                     "$assetName report does not contain the annotated number of round ends. rows=$resultRows",
                     resultRows.size == fixture.markersMs.size
                 )
 
-                                summary.append("\"$assetName\",")
+                summary.append("\"$assetName\",")
                     .append(fixture.layout).append(',')
                     .append(fixture.sourceStartMs).append(',')
                     .append(clipDuration).append(',')
                     .append(fixture.markersMs.size).append(',')
+                    .append(accuracyEligible).append(',')
                     .append(rawRedCount).append(',')
-                    .append(missedCount).append(',')
-                    .append(extraCount).append(',')
+                    .append(if (accuracyEligible) missedCount else "NA").append(',')
+                    .append(if (accuracyEligible) extraCount else "NA").append(',')
                     .append(sampleCount).append(',')
                     .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
 
                 android.util.Log.i(
                     "REAL_AVIATOR_VIDEO_RESULT",
                     "name=$assetName layout=${fixture.layout} durationMs=$clipDuration " +
-                        "flyawayMarkers=${fixture.markersMs.size} redEvents=$rawRedCount " +
-                        "missed=$missedCount extra=$extraCount visualSamples=$sampleCount"
+                        "accuracyEligible=$accuracyEligible annotatedRounds=${fixture.markersMs.size} " +
+                        "redEvents=$rawRedCount missed=${if (accuracyEligible) missedCount else "NA"} " +
+                        "extra=${if (accuracyEligible) extraCount else "NA"} visualSamples=$sampleCount"
                 )
 
-                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
                 val outOfWindowLeads = warningLeads.filter {
                     it !in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
                 }
-                if (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
-                    warningLeads.size != fixture.markersMs.size || outOfWindowLeads.isNotEmpty()
+                if (accuracyEligible && (
+                    missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
+                        warningLeads.size != fixture.markersMs.size || outOfWindowLeads.isNotEmpty()
+                    )
                 ) {
                     accuracyFailures.add(
-                        "$assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
+                        "$assetName: annotatedRounds=${fixture.markersMs.size}, RED=$rawRedCount, " +
                             "missed=$missedCount, extra=$extraCount, leadsMs=$warningLeads, " +
                             "requiredLeadMs=${fixture.minimumWarningLeadMs}..${fixture.maximumWarningLeadMs}"
                     )
@@ -332,8 +383,8 @@ class RealAviatorVideoReplayTest {
             }
             assertTrue("No real-video replay summary was written.", summaryFile.length() > 100L)
             assertTrue(
-                "REAL AVIATOR WARNING ACCURACY FAILED — each annotated round needs exactly " +
-                    "one RED before its FLEW AWAY marker and no extra RED events: " +
+                "REAL AVIATOR WARNING ACCURACY FAILED — every annotated round needs exactly " +
+                    "one RED inside its own lead window, with no missed or extra RED events: " +
                     accuracyFailures.joinToString("; "),
                 accuracyFailures.isEmpty()
             )
@@ -341,6 +392,62 @@ class RealAviatorVideoReplayTest {
             try { target.unregisterReceiver(replayReceiver) } catch (_: Throwable) {}
             target.stopService(Intent(target, ScreenMonitorService::class.java))
             mainScenario?.close()
+        }
+    }
+
+    @Test
+    fun roundAuditScoresEachRoundIndependentlyAndDetectsMissesAndDuplicates() {
+        val markers = listOf(10_000L, 30_000L, 42_000L)
+        val correct = auditAnnotatedRounds(
+            markers, listOf(8_500L, 28_500L, 40_500L), 350L, 2_000L
+        )
+        assertTrue(correct.size == 3)
+        assertTrue(correct.all { it.warningLeadMs == 1_500L && it.extraRedEvents == 0 })
+
+        val faulty = auditAnnotatedRounds(
+            markers, listOf(8_500L, 8_700L, 28_500L, 39_500L), 350L, 2_000L
+        )
+        assertTrue(faulty.count { it.warningLeadMs == null } == 1)
+        assertTrue(faulty.sumOf { it.extraRedEvents } == 2)
+        assertTrue(faulty[0].warningLeadMs == 1_500L)
+        assertTrue(faulty[1].warningLeadMs == 1_500L)
+    }
+
+    private data class RoundAudit(
+        val warningLeadMs: Long?,
+        val extraRedEvents: Int
+    )
+
+    /**
+     * Test oracle only: it consumes RED timestamps emitted by the production service.
+     * It never feeds annotations into the detector or changes production decisions.
+     * Each round is the interval after the previous annotated fly-away through this
+     * annotated fly-away. Only one RED in the configured lead window is accepted.
+     */
+    private fun auditAnnotatedRounds(
+        markersMs: List<Long>,
+        redPositionsMs: List<Long>,
+        minimumLeadMs: Long,
+        maximumLeadMs: Long
+    ): List<RoundAudit> {
+        val redEvents = redPositionsMs.sorted()
+        var previousEndMs = -1L
+        return markersMs.sorted().map { endMs ->
+            val roundEvents = redEvents.filter {
+                it > previousEndMs && it <= endMs
+            }
+            val validEvents = roundEvents.filter { eventMs ->
+                val leadMs = endMs - eventMs
+                leadMs in minimumLeadMs..maximumLeadMs
+            }
+            val accepted = validEvents.singleOrNull()
+            val result = RoundAudit(
+                warningLeadMs = accepted?.let { endMs - it },
+                extraRedEvents = (roundEvents.size - if (accepted == null) 0 else 1)
+                    .coerceAtLeast(0)
+            )
+            previousEndMs = endMs
+            result
         }
     }
 

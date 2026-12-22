@@ -356,6 +356,19 @@ class RealAviatorVideoReplayTest {
                 val outOfWindowLeads = warningLeads.filter {
                     it !in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
                 }
+                if (accuracyEligible) {
+                    val activityMisses = resultRows.count { it.contains(",MISSED,") }
+                    val activityRoundExtras = resultRows.sumOf {
+                        it.substringAfterLast(',').toIntOrNull() ?: 0
+                    }
+                    assertTrue(
+                        "$assetName replay CSV and independent per-round oracle disagree: " +
+                            "CSV misses=$activityMisses oracle misses=$missedCount; " +
+                            "CSV extras=$activityRoundExtras oracle round extras=${roundAudit.sumOf { it.extraRedEvents }}",
+                        activityMisses == missedCount &&
+                            activityRoundExtras == roundAudit.sumOf { it.extraRedEvents }
+                    )
+                }
                 if (accuracyEligible && (
                     missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
                         warningLeads.size != fixture.markersMs.size || outOfWindowLeads.isNotEmpty()

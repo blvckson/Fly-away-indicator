@@ -98,6 +98,19 @@ internal object PreFlyTiming {
             (if (signals.multiplier >= 0.12) 1 else 0)
 
     /**
+     * Movement is recorded as a signal but cannot be the independent
+     * corroborator: normal aircraft travel occurs throughout every flight.
+     * A visual-change channel must pair with aircraft continuity anomaly or
+     * multiplier-display appearance change.
+     */
+    fun hasCorroboratingEvidence(signals: PreFlySignals): Boolean {
+        val independentSignals = evidenceCount(signals)
+        val visualChange = signals.trend >= 0.62 || signals.central >= 0.13
+        val distinctBehaviour = signals.plane >= 0.08 || signals.multiplier >= 0.12
+        return independentSignals >= 2 && visualChange && distinctBehaviour
+    }
+
+    /**
      * Learn gradual normal drift, but freeze the reference as soon as two
      * independent channels begin to show an unusual change.
      */

@@ -1,26 +1,34 @@
-Real Aviator emulator diagnostic fixtures
+Real Aviator emulator replay fixtures
 
-These three bundled MP4 files are short diagnostic excerpts from the original user-supplied
-recordings. They are not full-round or timing-calibration footage. They are stored at
-low resolution (approximately 96–160 pixels wide) and 2 fps to keep the instrumentation
-APK small and compatible with the Android 8.1 emulator.
+The three bundled MP4 files are compact diagnostic excerpts from the supplied recordings.
+They are low resolution (approximately 96–160 pixels wide) and 2 fps. They can verify
+that the Android 8.1 emulator displays video and that MediaProjection/ImageReader feeds
+the production ScreenMonitorService, but they are not suitable for warning-accuracy
+claims or timing calibration.
 
-Each clip has its own duration. The instrumentation test reads the duration from the MP4
-metadata and validates each manually marked FLEW AWAY position against that clip's own
-timeline. It must not assume that all Aviator rounds, or all test clips, have equal
-length.
+The replay test distinguishes diagnostic footage from accuracy footage using the
+source video's encoded dimensions. Diagnostic excerpts still run through the same
+production capture and detector path; the test records telemetry but does not fail or
+pass warning accuracy from footage that is too small to identify the Aviator screen.
 
-Source offsets and local fly-away marker positions:
-  massive100x.mp4  source +68s   marker +5.2s
-  strategy.mp4     source +246s  marker +8.0s
-  bigwin.mp4       source +81s   marker +3.6s
+For an accuracy run, replace/add the corresponding full-resolution source recordings
+and manually annotate EVERY FLEW AWAY endpoint in each recording in the Fixture
+markersMs array in RealAviatorVideoReplayTest.kt. The markers must be strictly
+increasing, inside the clip, and there must be at least two annotated rounds per
+full-resolution recording. Each marker represents one independently audited round;
+the test does not extrapolate or invent missing marker positions.
 
-These excerpts are useful only for checking basic video playback, capture-path operation,
-round-state transitions and diagnostic telemetry. Their reduced resolution and frame
-rate are insufficient for reliable aircraft recognition or warning-time calibration.
+Scoring is performed only on RED timestamps emitted by the production
+ScreenMonitorService. The annotation markers are used only by the test oracle.
+For each round interval, the oracle requires exactly one RED within 350–2,000 ms
+before its own FLEW AWAY marker. It reports missed rounds, duplicate/extra RED
+events, and out-of-window warnings. Reference annotations are never fed into the
+production detector and never force a warning.
 
-Final detector validation must replay the original, uncompressed user recordings at
-their source frame rate and resolution, with every observed round independently
-annotated. A valid accuracy pass requires exactly one RED warning inside the agreed
-pre-end lead window for every annotated round, no missed rounds and no duplicate RED
-events. A successful APK compilation or playback test alone is not an accuracy pass.
+A valid accuracy pass requires:
+- full-resolution footage and at least two manually annotated rounds per recording;
+- detector identity, live-round, and warning-scoring gates observed during replay;
+- exactly one production RED inside the configured lead window for every round;
+- zero missed rounds, zero extra RED events, and no warning outside its round window.
+
+A build, a successful playback, or a diagnostic-only replay is not an accuracy pass.

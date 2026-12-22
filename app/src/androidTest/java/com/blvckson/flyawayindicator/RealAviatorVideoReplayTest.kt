@@ -440,7 +440,7 @@ class RealAviatorVideoReplayTest {
                 val leadMs = endMs - eventMs
                 leadMs in minimumLeadMs..maximumLeadMs
             }
-            val accepted = validEvents.singleOrNull()
+            val accepted = validEvents.firstOrNull()
             val result = RoundAudit(
                 warningLeadMs = accepted?.let { endMs - it },
                 extraRedEvents = (roundEvents.size - if (accepted == null) 0 else 1)

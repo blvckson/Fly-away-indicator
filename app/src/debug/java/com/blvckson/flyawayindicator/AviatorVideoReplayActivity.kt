@@ -223,10 +223,7 @@ class AviatorVideoReplayActivity : Activity() {
                         "reacquisitionSkip=${source.getBooleanExtra("reacquisitionSkip", false)}",
                         "warningScoringActive=${source.getBooleanExtra("warningScoringActive", false)}",
                         "warningPathReady=${source.getBooleanExtra("warningPathReady", false)}",
-                        "ultraShortPathReady=${source.getBooleanExtra("ultraShortPathReady", false)}",
-                        "fastShortPathReady=${source.getBooleanExtra("fastShortPathReady", false)}",
-                        "normalPathReady=${source.getBooleanExtra("normalPathReady", false)}",
-                        "longPathReady=${source.getBooleanExtra("longPathReady", false)}",
+                        "adaptivePathReady=${source.getBooleanExtra("adaptivePathReady", false)}",
                         "trendCheck=${source.getBooleanExtra("trendCheck", false)}",
                         "baselineRiseCheck=${source.getBooleanExtra("baselineRiseCheck", false)}",
                         "candidateScoreCheck=${source.getBooleanExtra("candidateScoreCheck", false)}",
@@ -315,6 +312,13 @@ class AviatorVideoReplayActivity : Activity() {
         root.setBackgroundColor(Color.BLACK)
 
         video = ReplayTextureVideoView(this)
+        video.setOnFirstFrameRenderedListener {
+            publishAutomatedReplayEvent(
+                "FIRST_FRAME_RENDERED",
+                "MediaPlayer delivered a visible TextureView frame.",
+                video.duration.toLong()
+            )
+        }
         video.setOnClickListener { toggleControls() }
         root.addView(
             video,
@@ -814,6 +818,8 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
     private var preparedListener: MediaPlayer.OnPreparedListener? = null
     private var completionListener: MediaPlayer.OnCompletionListener? = null
     private var errorListener: MediaPlayer.OnErrorListener? = null
+    private var firstFrameRendered = false
+    private var firstFrameRenderedListener: (() -> Unit)? = null
 
     val isPlaying: Boolean
         get() = try { mediaPlayer?.isPlaying == true } catch (_: IllegalStateException) { false }
@@ -841,8 +847,14 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
         errorListener = listener
     }
 
+    fun setOnFirstFrameRenderedListener(listener: (() -> Unit)?) {
+        firstFrameRenderedListener = listener
+        if (firstFrameRendered) listener?.invoke()
+    }
+
     fun setVideoPath(path: String) {
         releasePlayer()
+        firstFrameRendered = false
         sourcePath = path
         sourceUri = null
         prepareWhenSurfaceReady()
@@ -850,6 +862,7 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
 
     fun setVideoURI(uri: Uri) {
         releasePlayer()
+        firstFrameRendered = false
         sourcePath = null
         sourceUri = uri
         prepareWhenSurfaceReady()
@@ -886,7 +899,12 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
         return true
     }
 
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+        if (!firstFrameRendered) {
+            firstFrameRendered = true
+            firstFrameRenderedListener?.invoke()
+        }
+    }
 
     private fun prepareWhenSurfaceReady() {
         if (!isAvailable || mediaPlayer != null) return
@@ -932,12 +950,19 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
         val videoWidth = player.videoWidth
         val videoHeight = player.videoHeight
         if (videoWidth <= 0 || videoHeight <= 0 || width <= 0 || height <= 0) return
-        val matrix = Matrix()
-        matrix.setRectToRect(
-            RectF(0f, 0f, videoWidth.toFloat(), videoHeight.toFloat()),
-            RectF(0f, 0f, width.toFloat(), height.toFloat()),
-            Matrix.ScaleToFit.CENTER
-        )
+
+        // TextureView's transform is in VIEW coordinates, not decoded-video pixels.
+        // Using videoWidth/videoHeight as the source rect incorrectly magnifies the
+        // already view-sized texture (often cropping the game to a dark centre patch).
+        // Correct only the axis needed to preserve the source aspect ratio, around
+        // the view centre. Portrait clips remain 1:1; landscape clips are letterboxed.
+        val viewAspect = width.toFloat() / height.toFloat()
+        val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
+        val scaleX = if (videoAspect < viewAspect) videoAspect / viewAspect else 1f
+        val scaleY = if (videoAspect > viewAspect) viewAspect / videoAspect else 1f
+        val matrix = Matrix().apply {
+            setScale(scaleX, scaleY, width / 2f, height / 2f)
+        }
         setTransform(matrix)
     }
 

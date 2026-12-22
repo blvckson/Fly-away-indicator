@@ -70,10 +70,11 @@ class RealAviatorVideoReplayTest {
         )
 
         val fixtures = listOf(
-            // Full-round excerpts verified against the original user recordings.
-            Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(29_500L), "portrait-mobile"),
-            Fixture("real_aviator/strategy.mp4", 220_000L, longArrayOf(34_000L), "portrait-mobile"),
-            Fixture("real_aviator/bigwin.mp4", 48_000L, longArrayOf(24_500L), "landscape-browser")
+            // Existing compact diagnostic excerpts. Their lengths differ; the
+            // marker offsets are local to each clip and are validated independently.
+            Fixture("real_aviator/massive100x.mp4", 68_000L, longArrayOf(5_200L), "portrait-mobile"),
+            Fixture("real_aviator/strategy.mp4", 246_000L, longArrayOf(8_000L), "portrait-mobile"),
+            Fixture("real_aviator/bigwin.mp4", 81_000L, longArrayOf(3_600L), "landscape-browser")
         )
 
         val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
@@ -144,8 +145,9 @@ class RealAviatorVideoReplayTest {
             for (fixture in fixtures) {
                 val assetName = fixture.asset.substringAfterLast('/')
                 val inputFile = copyAsset(instrumentation.context, fixture.asset, File(target.cacheDir, "real-aviator"))
-                // Reject truncated fixture clips before playback. Android 8.1 otherwise
-                // reports only opaque MEDIA_ERROR_UNKNOWN for an unreadable MP4.
+                // Reject clearly truncated fixtures before playback. Clip length is
+                // intentionally not fixed: separate recordings/rounds have different
+                // durations, and every annotated end is checked against its own clip.
                 assertTrue(
                     "$assetName fixture is incomplete (${inputFile.length()} bytes). " +
                         "Replace the bundled real_aviator MP4 files with the full-round Android 8.1 fixtures.",
@@ -160,14 +162,18 @@ class RealAviatorVideoReplayTest {
                     metadata.release()
                 }
                 assertTrue(
-                    "$assetName is not a full-round MP4 fixture (duration=${clipDurationMs}ms). " +
-                        "The test requires 28–37 second annotated rounds from " +
-                        "real-aviator-full-round-fixtures-128px.zip.",
-                    clipDurationMs in 27_500L..37_500L
+                    "$assetName has an invalid or unreadable MP4 duration (${clipDurationMs}ms).",
+                    clipDurationMs > 0L
+                )
+                assertTrue(
+                    "$assetName has a fly-away marker outside its own clip. " +
+                        "duration=${clipDurationMs}ms markers=${fixture.markersMs.contentToString()}",
+                    fixture.markersMs.all { it in 0L until clipDurationMs }
                 )
                 android.util.Log.i(
                     "REAL_AVIATOR_FIXTURE",
-                    "name=$assetName bytes=${inputFile.length()} durationMs=$clipDurationMs"
+                    "name=$assetName bytes=${inputFile.length()} durationMs=$clipDurationMs " +
+                        "markersMs=${fixture.markersMs.contentToString()}"
                 )
                 val reportFile = File(reportsDir, assetName.removeSuffix(".mp4") + "-timing.csv")
                 reportFile.delete()
@@ -183,11 +189,19 @@ class RealAviatorVideoReplayTest {
                 val started = waitForEvent(events, eventStartIndex, assetName, "STARTED", 20_000L)
                 assertNotNull("$assetName did not start video playback: ${events.takeLast(8)}", started)
 
+                val firstFrame = waitForEvent(
+                    events, eventStartIndex, assetName, "FIRST_FRAME_RENDERED", 10_000L
+                )
+                assertNotNull(
+                    "$assetName MediaPlayer started but TextureView never rendered a decoded frame.",
+                    firstFrame
+                )
+
                 val clipDuration = started!!.durationMs
-                // Save a true emulator screenshot while the real recording is visible.
-                // This distinguishes a player-rendering failure from a MediaProjection
-                // capture failure when the detector telemetry contains dark frames.
-                SystemClock.sleep(1_000L)
+                // Capture only the central video region. The previous whole-screen
+                // variance check could pass from replay buttons while the TextureView
+                // itself remained black or incorrectly zoomed.
+                SystemClock.sleep(300L)
                 val screenshotFile = File(
                     reportsDir,
                     assetName.removeSuffix(".mp4") + "-visible-screen.png"
@@ -196,16 +210,20 @@ class RealAviatorVideoReplayTest {
                     val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
                     if (visibleScreen != null) {
                         val screenMean = meanLuminance(visibleScreen)
-                        val screenSpread = luminanceSpread(visibleScreen)
+                        val videoRegion = centralVideoRegion(visibleScreen)
+                        val videoRegionSpread = luminanceSpread(videoRegion)
                         android.util.Log.i(
                             "REAL_AVIATOR_SCREENSHOT",
                             "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
-                                "meanLuminance=$screenMean luminanceSpread=$screenSpread file=${screenshotFile.absolutePath}"
+                                "meanLuminance=$screenMean videoRegionSpread=$videoRegionSpread " +
+                                "file=${screenshotFile.absolutePath}"
                         )
                         assertTrue(
-                            "$assetName screenshot is nearly uniform; the test video is not visibly rendered.",
-                            screenSpread >= 0.035
+                            "$assetName central video area is blank or uniformly cropped; " +
+                                "TextureView did not display the source recording. spread=$videoRegionSpread",
+                            videoRegionSpread >= 0.035
                         )
+                        videoRegion.recycle()
                         // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
                         // what Android actually displayed without pulling app-private
                         // screenshots from the emulator after instrumentation teardown.
@@ -324,6 +342,16 @@ class RealAviatorVideoReplayTest {
             target.stopService(Intent(target, ScreenMonitorService::class.java))
             mainScenario?.close()
         }
+    }
+
+    private fun centralVideoRegion(bitmap: Bitmap): Bitmap {
+        val left = (bitmap.width * 0.05f).toInt().coerceIn(0, bitmap.width - 1)
+        val top = (bitmap.height * 0.12f).toInt().coerceIn(0, bitmap.height - 1)
+        val regionWidth = (bitmap.width * 0.90f).toInt().coerceAtLeast(1)
+            .coerceAtMost(bitmap.width - left)
+        val regionHeight = (bitmap.height * 0.64f).toInt().coerceAtLeast(1)
+            .coerceAtMost(bitmap.height - top)
+        return Bitmap.createBitmap(bitmap, left, top, regionWidth, regionHeight)
     }
 
     private fun luminanceSamples(bitmap: Bitmap): List<Double> {

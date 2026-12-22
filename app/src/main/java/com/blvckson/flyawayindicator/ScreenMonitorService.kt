@@ -53,6 +53,12 @@ class ScreenMonitorService : Service() {
 
     private var projection: MediaProjection?=null
     private var reader:ImageReader?=null
+    private var captureVirtualDisplay:android.hardware.display.VirtualDisplay?=null
+    // Image.Plane buffers are native memory owned by the ImageReader/Image.
+    // Serialize capture callbacks against teardown so reader/projection release
+    // can never race with copyPixelsFromBuffer() on FlyAwayCapture.
+    private val captureLifecycleLock=Any()
+    @Volatile private var captureClosing=false
     private var recorder:RoundVideoRecorder?=null
     private val detector=LiveScreenDetector()
     private val textVerifier=AviatorTextVerifier()
@@ -136,7 +142,6 @@ class ScreenMonitorService : Service() {
     private var indicatorBaselineScore=0.0
     private var indicatorLastFrameAtMs=0L
     private var indicatorRoundStartedAtMs=0L
-    private var indicatorWasLongRound=false
     private var indicatorStartPlaneX=Float.NaN
     private var indicatorStartPlaneY=Float.NaN
     private var indicatorFlightProgress=0.0
@@ -273,74 +278,81 @@ class ScreenMonitorService : Service() {
         val w=metrics.widthPixels
         val h=metrics.heightPixels
         val densityDpi=metrics.densityDpi
+        captureClosing=false
         reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
         reader!!.setOnImageAvailableListener({ir->
-            var image:android.media.Image?=null
-            var rawBitmap:Bitmap?=null
-            var frameBitmap:Bitmap?=null
-            try{
-                image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
-                // Capture time is recorded immediately after ImageReader delivery,
-                // before bitmap copying or waiting for the analysis worker.
-                val captureTimestampElapsedMs=SystemClock.elapsedRealtime()
-                val plane=image.planes[0]
-                val row=plane.rowStride
-                val stride=plane.pixelStride
-                val padded=w+(row-stride*w)/stride
-                rawBitmap=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
-                plane.buffer.rewind()
-                rawBitmap!!.copyPixelsFromBuffer(plane.buffer)
+            synchronized(captureLifecycleLock) {
+                // A callback may already be queued when the listener is removed.
+                // Once teardown starts, do not acquire any more native Images.
+                if(captureClosing) return@synchronized
+                var image:android.media.Image?=null
+                var rawBitmap:Bitmap?=null
+                var frameBitmap:Bitmap?=null
+                try{
+                    image=ir.acquireLatestImage() ?: return@synchronized
+                    // Capture time is recorded immediately after ImageReader delivery,
+                    // before bitmap copying or waiting for the analysis worker.
+                    val captureTimestampElapsedMs=SystemClock.elapsedRealtime()
+                    val plane=image.planes[0]
+                    val row=plane.rowStride
+                    val stride=plane.pixelStride
+                    val padded=w+(row-stride*w)/stride
+                    rawBitmap=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
+                    val planeBuffer=plane.buffer
+                    planeBuffer.rewind()
+                    rawBitmap!!.copyPixelsFromBuffer(planeBuffer)
 
-                val readyBitmap=if(padded==w){
-                    rawBitmap!!.also { rawBitmap=null }
-                }else{
-                    Bitmap.createBitmap(rawBitmap!!,0,0,w,h).also {
-                        rawBitmap!!.recycle()
-                        rawBitmap=null
+                    val readyBitmap=if(padded==w){
+                        rawBitmap!!.also { rawBitmap=null }
+                    }else{
+                        Bitmap.createBitmap(rawBitmap!!,0,0,w,h).also {
+                            rawBitmap!!.recycle()
+                            rawBitmap=null
+                        }
                     }
-                }
-                frameBitmap=readyBitmap
-                capturedFrameCount++
-                // Debug-only raw ImageReader telemetry separates a black source
-                // display from a bitmap/stride conversion error. This is sampled
-                // before detector processing and does not affect frame ownership.
-                if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
-                    (capturedFrameCount <= 12L || capturedFrameCount % 60L == 0L)
-                ) {
-                    val centerX = (readyBitmap.width / 2).coerceIn(0, readyBitmap.width - 1)
-                    val centerY = (readyBitmap.height / 2).coerceIn(0, readyBitmap.height - 1)
-                    val centerPixel = readyBitmap.getPixel(centerX, centerY)
-                    val sampleLuma = debugSampledLuminance(readyBitmap)
-                    android.util.Log.i(
-                        "REAL_AVIATOR_RAW_CAPTURE",
-                        "n=$capturedFrameCount image=${image.width}x${image.height} " +
-                            "reader=${w}x${h} bitmap=${readyBitmap.width}x${readyBitmap.height} " +
-                            "rowStride=$row pixelStride=$stride padded=$padded " +
-                            "center=0x${Integer.toHexString(centerPixel)} meanLuma=$sampleLuma"
+                    frameBitmap=readyBitmap
+                    capturedFrameCount++
+                    // Debug-only raw ImageReader telemetry separates a black source
+                    // display from a bitmap/stride conversion error. This is sampled
+                    // before detector processing and does not affect frame ownership.
+                    if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                        (capturedFrameCount <= 12L || capturedFrameCount % 60L == 0L)
+                    ) {
+                        val centerX = (readyBitmap.width / 2).coerceIn(0, readyBitmap.width - 1)
+                        val centerY = (readyBitmap.height / 2).coerceIn(0, readyBitmap.height - 1)
+                        val centerPixel = readyBitmap.getPixel(centerX, centerY)
+                        val sampleLuma = debugSampledLuminance(readyBitmap)
+                        android.util.Log.i(
+                            "REAL_AVIATOR_RAW_CAPTURE",
+                            "n=$capturedFrameCount image=${image.width}x${image.height} " +
+                                "reader=${w}x${h} bitmap=${readyBitmap.width}x${readyBitmap.height} " +
+                                "rowStride=$row pixelStride=$stride padded=$padded " +
+                                "center=0x${Integer.toHexString(centerPixel)} meanLuma=$sampleLuma"
+                        )
+                    }
+                    val captured=CapturedFrame(
+                        bitmap=readyBitmap,
+                        width=w,
+                        height=h,
+                        densityDpi=densityDpi,
+                        capturedAtElapsedMs=captureTimestampElapsedMs
                     )
+                    // Ownership transfers to the bounded queue; the capture callback can
+                    // close the Image immediately instead of waiting for OCR and scoring.
+                    frameBitmap=null
+                    frameQueue.offer(captured)
+                }catch(failure:Throwable){
+                    captureFrameErrors++
+                    lastCaptureFrameError=
+                        "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
+                }finally{
+                    frameBitmap?.recycle()
+                    rawBitmap?.recycle()
+                    image?.close()
                 }
-                val captured=CapturedFrame(
-                    bitmap=readyBitmap,
-                    width=w,
-                    height=h,
-                    densityDpi=densityDpi,
-                    capturedAtElapsedMs=captureTimestampElapsedMs
-                )
-                // Ownership transfers to the bounded queue; the capture callback can
-                // close the Image immediately instead of waiting for OCR and scoring.
-                frameBitmap=null
-                frameQueue.offer(captured)
-            }catch(failure:Throwable){
-                captureFrameErrors++
-                lastCaptureFrameError=
-                    "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
-            }finally{
-                frameBitmap?.recycle()
-                rawBitmap?.recycle()
-                image?.close()
             }
         },handler)
-        projection?.createVirtualDisplay(
+        captureVirtualDisplay=projection?.createVirtualDisplay(
             "FlyAwayAnalysis",w,h,densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler
         )
@@ -459,7 +471,6 @@ class ScreenMonitorService : Service() {
             indicatorReacquisitionGate.reset()
             indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=0L
-            indicatorWasLongRound=false
             indicatorPreScore=0.0
             indicatorPreHold=0
             indicatorPreDetected=false
@@ -496,7 +507,6 @@ class ScreenMonitorService : Service() {
             indicatorRedProcessedAtElapsedMs=0L
             indicatorRedQueueDelayMs=0L
             indicatorRedProcessingMs=0L
-            indicatorWasLongRound=false
             indicatorPreScore=0.0
             indicatorPreHold=0
             indicatorPreDetected=false
@@ -538,7 +548,6 @@ class ScreenMonitorService : Service() {
             indicatorReacquisitionGate.reset()
             indicatorEvidenceContinuity.reset()
             indicatorRoundStartedAtMs=0L
-            indicatorWasLongRound=false
             indicatorPreScore=0.0
             indicatorPreHold=0
             indicatorPreDetected=false
@@ -667,10 +676,7 @@ class ScreenMonitorService : Service() {
         var debugRequiredConfirmations=0
         var debugBaselineRise=0.0
         var debugSmoothedPreScore=indicatorPreScore
-        var debugUltraShortPathReady=false
-        var debugFastShortPathReady=false
-        var debugNormalPathReady=false
-        var debugLongPathReady=false
+        var debugAdaptivePathReady=false
 
         if(indicatorPhaseMachine.phase==IndicatorPhase.GREEN && visualLive && !skipForReacquisition && !roundResultLayoutVisible){
             debugScoringActive=true
@@ -766,47 +772,18 @@ class ScreenMonitorService : Service() {
             val independentSignals=PreFlyTiming.evidenceCount(signals)
             debugIndependentSignals=independentSignals
 
-            // Keep the established short/medium/long readiness safeguards. The
-            // six warning checks below are evaluated only after a real round has
-            // enough opening samples and measured aircraft travel.
-            val isLongRound=roundElapsedMs>=PreFlyTiming.LONG_ROUND_THRESHOLD_MS
-            val ultraShortPathReady = PreFlyTiming.isUltraShortPathReady(
-                roundElapsedMs, baselineSampleCount, indicatorFrames, indicatorFlightProgress
+            // One readiness rule applies to every flight length. It is based on
+            // usable opening samples, actual processed frames and relative aircraft
+            // travel; no elapsed-time class or round-duration assumption is involved.
+            val adaptivePathReady = PreFlyTiming.isAdaptivePathReady(
+                baselineSampleCount, indicatorFrames, indicatorFlightProgress
             )
-            val fastShortPathReady = PreFlyTiming.isFastShortPathReady(
-                isLongRound, baselineSampleCount, indicatorFrames, indicatorFlightProgress
-            )
-            val normalPathReady = PreFlyTiming.isNormalPathReady(
-                isLongRound, baselineReady, baselineSampleCount, indicatorFrames,
-                indicatorFlightProgress
-            )
-            val useUltraShortThresholds = ultraShortPathReady && !normalPathReady
-            val longPathReady = isLongRound &&
-                baselineReady &&
-                baselineSampleCount >= 2 &&
-                indicatorFrames >= 16 &&
-                indicatorFlightProgress >= 0.08
-            val warningPathReady = !roundResumed &&
-                (ultraShortPathReady || fastShortPathReady || normalPathReady || longPathReady)
+            val warningPathReady = !roundResumed && adaptivePathReady
             debugWarningPathReady=warningPathReady
-            debugUltraShortPathReady=ultraShortPathReady
-            debugFastShortPathReady=fastShortPathReady
-            debugNormalPathReady=normalPathReady
-            debugLongPathReady=longPathReady
-            val useFastShortThresholds =
-                fastShortPathReady && !normalPathReady && !useUltraShortThresholds
-
-            // Keep established smoothing for ordinary rounds. Ultra-short eligibility
-            // is now known (including current-frame aircraft progress); after those
-            // gates, react faster to sustained corroborated evidence instead of
-            // averaging it over most of a 1.5-second flight.
-            val smoothingAlpha=if(useUltraShortThresholds){
-                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/55.0))
-                    .coerceIn(0.65,0.92)
-            }else{
-                (1.0-kotlin.math.exp(-frameDeltaMs.toDouble()/120.0))
-                    .coerceIn(0.22,0.68)
-            }
+            debugAdaptivePathReady=adaptivePathReady
+            // Smoothing reacts to the actual capture interval, using one time constant
+            // for short, medium and long rounds alike.
+            val smoothingAlpha=PreFlyTiming.smoothingAlpha(frameDeltaMs)
             indicatorPreScore=if(indicatorFrames==1) candidate
                 else indicatorPreScore*(1.0-smoothingAlpha)+candidate*smoothingAlpha
             debugSmoothedPreScore=indicatorPreScore
@@ -818,76 +795,20 @@ class ScreenMonitorService : Service() {
             // Build-74 calibration; the sixth is the existing confirmation hold.
             val baselineRise = candidate - indicatorBaselineScore
             debugBaselineRise=baselineRise
-            val trendCheck = when {
-                isLongRound -> signals.trend >= 0.58
-                useUltraShortThresholds -> signals.trend >= 0.62
-                useFastShortThresholds -> signals.trend >= 0.76
-                else -> signals.trend >= 0.62
-            }
-            val baselineRiseCheck = when {
-                isLongRound -> baselineRise >= max(0.01, indicatorBaselineScore * 0.05)
-                useUltraShortThresholds -> baselineRise >= 0.025
-                useFastShortThresholds -> baselineRise >= 0.075
-                else -> baselineRise >= 0.06
-            }
-            val candidateScoreCheck = when {
-                isLongRound -> candidate >= max(0.18, indicatorBaselineScore)
-                useUltraShortThresholds -> candidate >= max(0.36, indicatorBaselineScore * 1.05)
-                useFastShortThresholds -> candidate >= max(0.38, indicatorBaselineScore * 1.25)
-                else -> candidate >= max(0.34, indicatorBaselineScore * 1.28)
-            }
-            val smoothedScoreCheck = when {
-                isLongRound -> indicatorPreScore >= max(0.20, indicatorBaselineScore)
-                useUltraShortThresholds -> indicatorPreScore >= max(0.36, indicatorBaselineScore + 0.02)
-                useFastShortThresholds -> indicatorPreScore >= max(0.42, indicatorBaselineScore + 0.06)
-                else -> indicatorPreScore >= max(0.40, indicatorBaselineScore + 0.05)
-            }
+            val trendCheck = signals.trend >= 0.62
+            val baselineRiseCheck = baselineRise >= max(0.035, indicatorBaselineScore * 0.10)
+            val candidateScoreCheck = candidate >= max(0.34, indicatorBaselineScore * 1.20)
+            val smoothedScoreCheck = indicatorPreScore >= max(0.38, indicatorBaselineScore + 0.04)
 
             debugTrendCheck=trendCheck
             debugBaselineRiseCheck=baselineRiseCheck
             debugCandidateScoreCheck=candidateScoreCheck
             debugSmoothedScoreCheck=smoothedScoreCheck
-            val corroborationCheck = if (isLongRound) {
-                val longTrend = signals.trend >= 0.58
-                val longCentral = signals.central >= 0.10
-                val longPlane = signals.plane >= 0.20
-                val longMovement = signals.movement >= 0.06
-                val longMultiplier = signals.multiplier >= 0.10
-                val longCount =
-                    (if (longTrend) 1 else 0) +
-                    (if (longCentral) 1 else 0) +
-                    (if (longPlane) 1 else 0) +
-                    (if (longMovement) 1 else 0) +
-                    (if (longMultiplier) 1 else 0)
-                // Ordinary aircraft travel is expected throughout a live round.
-                // Only a tracked-aircraft discontinuity or independent multiplier
-                // appearance change may corroborate a visual-change channel.
-                val longPaired =
-                    (longTrend && (longCentral || longPlane || longMultiplier)) ||
-                    (longCentral && (longPlane || longMultiplier)) ||
-                    (longPlane && longMultiplier)
-                val longVisual = longTrend || longCentral
-                val longAircraftAnomaly = longPlane
-                longCount >= 2 && longPaired && longVisual &&
-                    (longAircraftAnomaly || longMultiplier)
-            } else {
-                val trendEvidence = signals.trend >= 0.62
-                val centralEvidence = signals.central >= 0.13
-                val planeEvidence = signals.plane >= 0.08
-                val movementEvidence = signals.movement >= 0.11
-                val multiplierEvidence = signals.multiplier >= 0.12
-                // Corroboration must cross evidence groups: a visual-change
-                // channel plus aircraft motion/behaviour or multiplier appearance.
-                // Two closely related visual checks cannot corroborate each other.
-                val visualEvidence = trendEvidence || centralEvidence
-                // Raw movement is normal in every flight. Require an aircraft
-                // tracking anomaly or multiplier-appearance change as the distinct
-                // corroborator, rather than counting the plane's ordinary travel.
-                val independentBehaviourEvidence = planeEvidence || multiplierEvidence
-                val pairedEvidence = visualEvidence && independentBehaviourEvidence
-                independentSignals >= (if (useUltraShortThresholds) 2 else if (useFastShortThresholds) 3 else 2) &&
-                    pairedEvidence
-            }
+
+            // Ordinary aircraft movement is counted for diagnostics but cannot
+            // independently corroborate visual change. Require a tracked-aircraft
+            // anomaly or separate multiplier-display appearance change.
+            val corroborationCheck = PreFlyTiming.hasCorroboratingEvidence(signals)
 
             debugCorroborationCheck=corroborationCheck
             val evidenceBuilding = warningPathReady &&
@@ -900,23 +821,11 @@ class ScreenMonitorService : Service() {
                 )
             debugEvidence = evidenceBuilding
 
-            if(isLongRound && !indicatorWasLongRound){
-                // Keep at most one prior confirmation; the current frame must
-                // still satisfy the long-round checks before the hold can reach 2.
-                indicatorPreHold=PreFlyTiming.carryIntoLongRoundHold(indicatorPreHold)
-            }
-            indicatorWasLongRound=isLongRound
             val requiredConfirmations=PreFlyTiming.requiredConfirmations(
-                frameDeltaMs,
-                independentSignals,
-                longRound=isLongRound,
-                ultraShortRound=useUltraShortThresholds
+                frameDeltaMs, independentSignals
             )
             debugRequiredConfirmations=requiredConfirmations
-            indicatorPreHold=if(isLongRound)
-                PreFlyTiming.updatedLongRoundHold(indicatorPreHold,evidenceBuilding)
-            else
-                PreFlyTiming.updatedHold(indicatorPreHold,evidenceBuilding)
+            indicatorPreHold=PreFlyTiming.updatedHold(indicatorPreHold,evidenceBuilding)
 
             val sustainedCheck = indicatorPreHold >= requiredConfirmations
             debugSustainedCheck=sustainedCheck
@@ -1098,10 +1007,7 @@ class ScreenMonitorService : Service() {
                     .putExtra("baselineRise",debugBaselineRise)
                     .putExtra("warningScoringActive",debugScoringActive)
                     .putExtra("warningPathReady",debugWarningPathReady)
-                    .putExtra("ultraShortPathReady",debugUltraShortPathReady)
-                    .putExtra("fastShortPathReady",debugFastShortPathReady)
-                    .putExtra("normalPathReady",debugNormalPathReady)
-                    .putExtra("longPathReady",debugLongPathReady)
+                    .putExtra("adaptivePathReady",debugAdaptivePathReady)
                     .putExtra("trendCheck",debugTrendCheck)
                     .putExtra("baselineRiseCheck",debugBaselineRiseCheck)
                     .putExtra("candidateScoreCheck",debugCandidateScoreCheck)
@@ -1514,9 +1420,23 @@ class ScreenMonitorService : Service() {
     override fun onDestroy(){
         try{unregisterReceiver(debugCommandReceiver)}catch(_:Throwable){}
         try{finishRound()}catch(_:Throwable){}
-        try{reader?.setOnImageAvailableListener(null,null)}catch(_:Throwable){}
-        try{frameQueue.close()}catch(_:Throwable){}
-        reader?.close();reader=null;projection?.stop();projection=null
+        // Mark closing before waiting for the current callback's lock. Any callback
+        // already queued behind it will see the flag and return without acquiring
+        // a new native Image.
+        captureClosing=true
+        // Wait for any in-flight plane-buffer copy to finish before releasing the
+        // VirtualDisplay, ImageReader or projection. Closing one of these while
+        // copyPixelsFromBuffer() is running can free native memory under memcpy.
+        synchronized(captureLifecycleLock) {
+            try{reader?.setOnImageAvailableListener(null,null)}catch(_:Throwable){}
+            try{captureVirtualDisplay?.release()}catch(_:Throwable){}
+            captureVirtualDisplay=null
+            try{frameQueue.close()}catch(_:Throwable){}
+            try{reader?.close()}catch(_:Throwable){}
+            reader=null
+            try{projection?.stop()}catch(_:Throwable){}
+            projection=null
+        }
         recorder?.release();recorder=null
         if(::frameAnalysisHandler.isInitialized){
             // Run detector/bitmap cleanup after any in-flight frame finishes, on the

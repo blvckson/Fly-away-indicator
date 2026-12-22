@@ -189,11 +189,19 @@ class RealAviatorVideoReplayTest {
                 val started = waitForEvent(events, eventStartIndex, assetName, "STARTED", 20_000L)
                 assertNotNull("$assetName did not start video playback: ${events.takeLast(8)}", started)
 
+                val firstFrame = waitForEvent(
+                    events, eventStartIndex, assetName, "FIRST_FRAME_RENDERED", 10_000L
+                )
+                assertNotNull(
+                    "$assetName MediaPlayer started but TextureView never rendered a decoded frame.",
+                    firstFrame
+                )
+
                 val clipDuration = started!!.durationMs
-                // Save a true emulator screenshot while the real recording is visible.
-                // This distinguishes a player-rendering failure from a MediaProjection
-                // capture failure when the detector telemetry contains dark frames.
-                SystemClock.sleep(1_000L)
+                // Capture only the central video region. The previous whole-screen
+                // variance check could pass from replay buttons while the TextureView
+                // itself remained black or incorrectly zoomed.
+                SystemClock.sleep(300L)
                 val screenshotFile = File(
                     reportsDir,
                     assetName.removeSuffix(".mp4") + "-visible-screen.png"
@@ -202,16 +210,20 @@ class RealAviatorVideoReplayTest {
                     val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
                     if (visibleScreen != null) {
                         val screenMean = meanLuminance(visibleScreen)
-                        val screenSpread = luminanceSpread(visibleScreen)
+                        val videoRegion = centralVideoRegion(visibleScreen)
+                        val videoRegionSpread = luminanceSpread(videoRegion)
                         android.util.Log.i(
                             "REAL_AVIATOR_SCREENSHOT",
                             "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
-                                "meanLuminance=$screenMean luminanceSpread=$screenSpread file=${screenshotFile.absolutePath}"
+                                "meanLuminance=$screenMean videoRegionSpread=$videoRegionSpread " +
+                                "file=${screenshotFile.absolutePath}"
                         )
                         assertTrue(
-                            "$assetName screenshot is nearly uniform; the test video is not visibly rendered.",
-                            screenSpread >= 0.035
+                            "$assetName central video area is blank or uniformly cropped; " +
+                                "TextureView did not display the source recording. spread=$videoRegionSpread",
+                            videoRegionSpread >= 0.035
                         )
+                        videoRegion.recycle()
                         // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
                         // what Android actually displayed without pulling app-private
                         // screenshots from the emulator after instrumentation teardown.
@@ -330,6 +342,16 @@ class RealAviatorVideoReplayTest {
             target.stopService(Intent(target, ScreenMonitorService::class.java))
             mainScenario?.close()
         }
+    }
+
+    private fun centralVideoRegion(bitmap: Bitmap): Bitmap {
+        val left = (bitmap.width * 0.05f).toInt().coerceIn(0, bitmap.width - 1)
+        val top = (bitmap.height * 0.12f).toInt().coerceIn(0, bitmap.height - 1)
+        val regionWidth = (bitmap.width * 0.90f).toInt().coerceAtLeast(1)
+            .coerceAtMost(bitmap.width - left)
+        val regionHeight = (bitmap.height * 0.64f).toInt().coerceAtLeast(1)
+            .coerceAtMost(bitmap.height - top)
+        return Bitmap.createBitmap(bitmap, left, top, regionWidth, regionHeight)
     }
 
     private fun luminanceSamples(bitmap: Bitmap): List<Double> {

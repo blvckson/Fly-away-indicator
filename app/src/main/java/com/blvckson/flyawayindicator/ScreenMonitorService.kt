@@ -53,6 +53,12 @@ class ScreenMonitorService : Service() {
 
     private var projection: MediaProjection?=null
     private var reader:ImageReader?=null
+    private var captureVirtualDisplay:android.hardware.display.VirtualDisplay?=null
+    // Image.Plane buffers are native memory owned by the ImageReader/Image.
+    // Serialize capture callbacks against teardown so reader/projection release
+    // can never race with copyPixelsFromBuffer() on FlyAwayCapture.
+    private val captureLifecycleLock=Any()
+    @Volatile private var captureClosing=false
     private var recorder:RoundVideoRecorder?=null
     private val detector=LiveScreenDetector()
     private val textVerifier=AviatorTextVerifier()
@@ -272,74 +278,81 @@ class ScreenMonitorService : Service() {
         val w=metrics.widthPixels
         val h=metrics.heightPixels
         val densityDpi=metrics.densityDpi
+        captureClosing=false
         reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
         reader!!.setOnImageAvailableListener({ir->
-            var image:android.media.Image?=null
-            var rawBitmap:Bitmap?=null
-            var frameBitmap:Bitmap?=null
-            try{
-                image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
-                // Capture time is recorded immediately after ImageReader delivery,
-                // before bitmap copying or waiting for the analysis worker.
-                val captureTimestampElapsedMs=SystemClock.elapsedRealtime()
-                val plane=image.planes[0]
-                val row=plane.rowStride
-                val stride=plane.pixelStride
-                val padded=w+(row-stride*w)/stride
-                rawBitmap=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
-                plane.buffer.rewind()
-                rawBitmap!!.copyPixelsFromBuffer(plane.buffer)
+            synchronized(captureLifecycleLock) {
+                // A callback may already be queued when the listener is removed.
+                // Once teardown starts, do not acquire any more native Images.
+                if(captureClosing) return@synchronized
+                var image:android.media.Image?=null
+                var rawBitmap:Bitmap?=null
+                var frameBitmap:Bitmap?=null
+                try{
+                    image=ir.acquireLatestImage() ?: return@synchronized
+                    // Capture time is recorded immediately after ImageReader delivery,
+                    // before bitmap copying or waiting for the analysis worker.
+                    val captureTimestampElapsedMs=SystemClock.elapsedRealtime()
+                    val plane=image.planes[0]
+                    val row=plane.rowStride
+                    val stride=plane.pixelStride
+                    val padded=w+(row-stride*w)/stride
+                    rawBitmap=Bitmap.createBitmap(padded,h,Bitmap.Config.ARGB_8888)
+                    val planeBuffer=plane.buffer
+                    planeBuffer.rewind()
+                    rawBitmap!!.copyPixelsFromBuffer(planeBuffer)
 
-                val readyBitmap=if(padded==w){
-                    rawBitmap!!.also { rawBitmap=null }
-                }else{
-                    Bitmap.createBitmap(rawBitmap!!,0,0,w,h).also {
-                        rawBitmap!!.recycle()
-                        rawBitmap=null
+                    val readyBitmap=if(padded==w){
+                        rawBitmap!!.also { rawBitmap=null }
+                    }else{
+                        Bitmap.createBitmap(rawBitmap!!,0,0,w,h).also {
+                            rawBitmap!!.recycle()
+                            rawBitmap=null
+                        }
                     }
-                }
-                frameBitmap=readyBitmap
-                capturedFrameCount++
-                // Debug-only raw ImageReader telemetry separates a black source
-                // display from a bitmap/stride conversion error. This is sampled
-                // before detector processing and does not affect frame ownership.
-                if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
-                    (capturedFrameCount <= 12L || capturedFrameCount % 60L == 0L)
-                ) {
-                    val centerX = (readyBitmap.width / 2).coerceIn(0, readyBitmap.width - 1)
-                    val centerY = (readyBitmap.height / 2).coerceIn(0, readyBitmap.height - 1)
-                    val centerPixel = readyBitmap.getPixel(centerX, centerY)
-                    val sampleLuma = debugSampledLuminance(readyBitmap)
-                    android.util.Log.i(
-                        "REAL_AVIATOR_RAW_CAPTURE",
-                        "n=$capturedFrameCount image=${image.width}x${image.height} " +
-                            "reader=${w}x${h} bitmap=${readyBitmap.width}x${readyBitmap.height} " +
-                            "rowStride=$row pixelStride=$stride padded=$padded " +
-                            "center=0x${Integer.toHexString(centerPixel)} meanLuma=$sampleLuma"
+                    frameBitmap=readyBitmap
+                    capturedFrameCount++
+                    // Debug-only raw ImageReader telemetry separates a black source
+                    // display from a bitmap/stride conversion error. This is sampled
+                    // before detector processing and does not affect frame ownership.
+                    if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                        (capturedFrameCount <= 12L || capturedFrameCount % 60L == 0L)
+                    ) {
+                        val centerX = (readyBitmap.width / 2).coerceIn(0, readyBitmap.width - 1)
+                        val centerY = (readyBitmap.height / 2).coerceIn(0, readyBitmap.height - 1)
+                        val centerPixel = readyBitmap.getPixel(centerX, centerY)
+                        val sampleLuma = debugSampledLuminance(readyBitmap)
+                        android.util.Log.i(
+                            "REAL_AVIATOR_RAW_CAPTURE",
+                            "n=$capturedFrameCount image=${image.width}x${image.height} " +
+                                "reader=${w}x${h} bitmap=${readyBitmap.width}x${readyBitmap.height} " +
+                                "rowStride=$row pixelStride=$stride padded=$padded " +
+                                "center=0x${Integer.toHexString(centerPixel)} meanLuma=$sampleLuma"
+                        )
+                    }
+                    val captured=CapturedFrame(
+                        bitmap=readyBitmap,
+                        width=w,
+                        height=h,
+                        densityDpi=densityDpi,
+                        capturedAtElapsedMs=captureTimestampElapsedMs
                     )
+                    // Ownership transfers to the bounded queue; the capture callback can
+                    // close the Image immediately instead of waiting for OCR and scoring.
+                    frameBitmap=null
+                    frameQueue.offer(captured)
+                }catch(failure:Throwable){
+                    captureFrameErrors++
+                    lastCaptureFrameError=
+                        "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
+                }finally{
+                    frameBitmap?.recycle()
+                    rawBitmap?.recycle()
+                    image?.close()
                 }
-                val captured=CapturedFrame(
-                    bitmap=readyBitmap,
-                    width=w,
-                    height=h,
-                    densityDpi=densityDpi,
-                    capturedAtElapsedMs=captureTimestampElapsedMs
-                )
-                // Ownership transfers to the bounded queue; the capture callback can
-                // close the Image immediately instead of waiting for OCR and scoring.
-                frameBitmap=null
-                frameQueue.offer(captured)
-            }catch(failure:Throwable){
-                captureFrameErrors++
-                lastCaptureFrameError=
-                    "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}".take(160)
-            }finally{
-                frameBitmap?.recycle()
-                rawBitmap?.recycle()
-                image?.close()
             }
         },handler)
-        projection?.createVirtualDisplay(
+        captureVirtualDisplay=projection?.createVirtualDisplay(
             "FlyAwayAnalysis",w,h,densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler
         )
@@ -1407,9 +1420,21 @@ class ScreenMonitorService : Service() {
     override fun onDestroy(){
         try{unregisterReceiver(debugCommandReceiver)}catch(_:Throwable){}
         try{finishRound()}catch(_:Throwable){}
-        try{reader?.setOnImageAvailableListener(null,null)}catch(_:Throwable){}
-        try{frameQueue.close()}catch(_:Throwable){}
-        reader?.close();reader=null;projection?.stop();projection=null
+        // Stop accepting callbacks and wait for any in-flight plane-buffer copy
+        // to finish before releasing the VirtualDisplay, ImageReader or projection.
+        // Closing any of these while copyPixelsFromBuffer() is running can free
+        // native image memory underneath memcpy and crash the service process.
+        synchronized(captureLifecycleLock) {
+            captureClosing=true
+            try{reader?.setOnImageAvailableListener(null,null)}catch(_:Throwable){}
+            try{captureVirtualDisplay?.release()}catch(_:Throwable){}
+            captureVirtualDisplay=null
+            try{frameQueue.close()}catch(_:Throwable){}
+            try{reader?.close()}catch(_:Throwable){}
+            reader=null
+            try{projection?.stop()}catch(_:Throwable){}
+            projection=null
+        }
         recorder?.release();recorder=null
         if(::frameAnalysisHandler.isInitialized){
             // Run detector/bitmap cleanup after any in-flight frame finishes, on the

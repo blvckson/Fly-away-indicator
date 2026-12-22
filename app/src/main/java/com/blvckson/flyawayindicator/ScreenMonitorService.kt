@@ -792,18 +792,10 @@ class ScreenMonitorService : Service() {
             debugCandidateScoreCheck=candidateScoreCheck
             debugSmoothedScoreCheck=smoothedScoreCheck
 
-            val trendEvidence = signals.trend >= 0.62
-            val centralEvidence = signals.central >= 0.13
-            val aircraftAnomalyEvidence = signals.plane >= 0.08
-            val multiplierAppearanceEvidence = signals.multiplier >= 0.12
-            // Normal aircraft travel is not predictive by itself. A visual-change
-            // channel must be corroborated by an aircraft-continuity anomaly or a
-            // separate multiplier-appearance change.
-            val visualChangeEvidence = trendEvidence || centralEvidence
-            val independentBehaviourEvidence =
-                aircraftAnomalyEvidence || multiplierAppearanceEvidence
-            val corroborationCheck = independentSignals >= 2 &&
-                visualChangeEvidence && independentBehaviourEvidence
+            // Ordinary aircraft movement is counted for diagnostics but cannot
+            // independently corroborate visual change. Require a tracked-aircraft
+            // anomaly or separate multiplier-display appearance change.
+            val corroborationCheck = PreFlyTiming.hasCorroboratingEvidence(signals)
 
             debugCorroborationCheck=corroborationCheck
             val evidenceBuilding = warningPathReady &&

@@ -39,8 +39,10 @@ class LiveScreenDetector {
         val step = max(2, minOf(w, h) / 240)
         val gx0 = (w * 0.04).toInt()
         val gx1 = (w * 0.96).toInt()
-        val gy0 = (h * if (w > h) 0.08 else 0.14).toInt()
-        val gy1 = (h * 0.74).toInt()
+        // Keep portrait detection inside the Aviator graph. The old 74% scan
+        // extended into betting controls and could latch onto red UI borders.
+        val gy0 = (h * if (w > h) 0.08 else 0.13).toInt()
+        val gy1 = (h * if (w > h) 0.62 else 0.54).toInt()
         val cols = max(1, (gx1 - gx0 + step - 1) / step)
         val rows = max(1, (gy1 - gy0 + step - 1) / step)
         val redMask = BooleanArray(cols * rows)
@@ -119,8 +121,9 @@ class LiveScreenDetector {
                 aspect in 0.30..5.2
             val cx = gx0 + (sumX / count * step).toFloat()
             val cy = gy0 + (sumY / count * step).toFloat()
-            val inFlightArea = cx in (w * 0.04f)..(w * 0.98f) &&
-                cy in (h * 0.08f)..(h * 0.56f)
+            val flightBottom = h * (if (w > h) 0.58f else 0.52f)
+            val inFlightArea = cx in (w * 0.04f)..(w * 0.96f) &&
+                cy in (h * 0.08f)..flightBottom
             if (compact && inFlightArea) {
                 // Prefer a red aircraft candidate that continues from the previous
                 // location. This reduces jumps to unrelated red buttons, logos and

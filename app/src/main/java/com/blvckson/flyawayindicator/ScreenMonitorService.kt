@@ -191,7 +191,7 @@ class ScreenMonitorService : Service() {
         while(recentChanges.size>24)recentChanges.removeFirst()
         indicatorChanges.addLast(frameNowMs to change)
         while(indicatorChanges.isNotEmpty() &&
-            (frameNowMs-indicatorChanges.first.first>2200L || indicatorChanges.size>240)){
+            (frameNowMs-indicatorChanges.peekFirst().first>2200L || indicatorChanges.size>240)){
             indicatorChanges.removeFirst()
         }
 

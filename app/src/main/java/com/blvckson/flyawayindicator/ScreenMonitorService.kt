@@ -365,11 +365,13 @@ class ScreenMonitorService : Service() {
             // A short-round fallback still needs a strong, corroborated visual change
             // sustained beyond the opening baseline; it cannot fire on four frames.
             val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
+            val shortFlightRegion=planePresent &&
+                state.planeX>=w*0.45f && state.planeY<=h*0.45f
             val strongShortRoundSignal=roundElapsedMs>=1200L &&
                 indicatorTrend>=0.90 &&
                 candidate>=0.74 &&
                 evidenceCount>=3 && pairedEvidence &&
-                planePresent && central>=0.14 && movementEvidence
+                shortFlightRegion && central>=0.14 && movementEvidence
 
             val preEvidence=strongVisualSurge &&
                 indicatorPreScore>=0.26 &&

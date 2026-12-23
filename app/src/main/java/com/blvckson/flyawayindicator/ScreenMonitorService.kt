@@ -266,24 +266,22 @@ class ScreenMonitorService : Service() {
             publish("WAITING FOR NEXT ROUND",false,
                 "Round-end marker detected. Indicator reset; waiting for fresh live-round evidence.")
         }else{
-            // OCR is a secondary live-screen confirmation path, not a mandatory
-            // gate: a weak/missed plane glyph must not prevent round recognition.
+            // A round may arm only when OCR confirms a white multiplier in the
+            // active chart. The visual red-component detector alone can mistake
+            // promotional graphics/interstitials for the aircraft in portrait clips.
             val textLive=textVerifier.isVerified() &&
                 state.multiplierVisualScore>=0.07 && state.sceneScore>=0.08
             val landscapeLayout=w>h
             val visualLive=if(landscapeLayout){
-                // Landscape captures include ads and casino lobby screens in the
-                // user's source clips. Require OCR to identify a live multiplier
-                // plus Aviator branding or betting controls before accepting one.
+                // Landscape still requires both a verified chart multiplier and
+                // independent aircraft/scene evidence.
                 textVerifier.isVerified() && state.isLive &&
                     state.sceneScore>=0.16 &&
                     state.planeScore>=0.08 &&
                     state.multiplierVisualScore>=0.008
             }else{
-                (state.isLive &&
-                    state.sceneScore>=0.16 &&
-                    state.planeScore>=0.08 &&
-                    state.multiplierVisualScore>=0.07) || textLive
+                // Do not let an unverified red object start or re-arm a portrait round.
+                textLive
             }
 
             if(visualLive){

@@ -79,6 +79,10 @@ class ScreenMonitorService : Service() {
     private var planeSeenInRound=false
     private var planeMissingSinceMs=0L
     private var lastFrame:Bitmap?=null
+    // Detector change metrics use a fixed ~200 ms reference interval, independent of capture FPS.
+    private var lastFrameAtMs=0L
+    private var lastIndicatorChange=0.0
+    private var lastIndicatorCentral=0.0
     private var lastPlaneX=Float.NaN
     private var lastPlaneY=Float.NaN
     private var lastMove=0.0
@@ -185,26 +189,40 @@ class ScreenMonitorService : Service() {
     private fun processFrame(frame:Bitmap,w:Int,h:Int,density:Int){
         textVerifier.inspect(frame)
         val state=detector.inspect(frame)
-        val change=lastFrame?.let{frameDifference(it,frame)} ?: 0.0
         val frameNowMs=SystemClock.elapsedRealtime()
-        recentChanges.addLast(change)
-        while(recentChanges.size>24)recentChanges.removeFirst()
-        indicatorChanges.addLast(frameNowMs to change)
-        while(indicatorChanges.isNotEmpty() &&
-            (frameNowMs-indicatorChanges.peekFirst().first>2200L || indicatorChanges.size>240)){
-            indicatorChanges.removeFirst()
+        // Compare fixed-time reference frames, not adjacent capture frames. This keeps
+        // visual-change magnitude and detector evaluation cadence stable at different FPS.
+        val indicatorMetricSample=lastFrame==null || frameNowMs-lastFrameAtMs>=180L
+        if(indicatorMetricSample){
+            val elapsedMs=if(lastFrameAtMs>0L)
+                (frameNowMs-lastFrameAtMs).coerceAtLeast(1L).toDouble() else 200.0
+            val changeScale=(200.0/elapsedMs).coerceIn(0.25,1.25)
+            val referenceFrame=lastFrame
+            lastIndicatorChange=referenceFrame?.let{frameDifference(it,frame)*changeScale} ?: 0.0
+            lastIndicatorCentral=referenceFrame?.let{centralChange(it,frame)*changeScale} ?: 0.0
+            if(referenceFrame!=null){
+                recentChanges.addLast(lastIndicatorChange)
+                while(recentChanges.size>24)recentChanges.removeFirst()
+                indicatorChanges.addLast(frameNowMs to lastIndicatorChange)
+                while(indicatorChanges.isNotEmpty() &&
+                    (frameNowMs-indicatorChanges.peekFirst().first>2200L || indicatorChanges.size>240)){
+                    indicatorChanges.removeFirst()
+                }
+            }
         }
+        val change=lastIndicatorChange
+        val central=lastIndicatorCentral
+        val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
+        if(planePresent) missing=0 else missing++
 
-        if(!state.planeX.isNaN() && !state.planeY.isNaN()){
-            missing=0
+        // Track aircraft movement on the same fixed-time cadence as visual change.
+        if(indicatorMetricSample && planePresent){
             if(!lastPlaneX.isNaN() && lastPlaneObservedAtMs>0L &&
                 frameNowMs-lastPlaneObservedAtMs<=600L){
                 lastPlaneDx=state.planeX-lastPlaneX
                 lastPlaneDy=state.planeY-lastPlaneY
                 val d=sqrt(lastPlaneDx*lastPlaneDx+lastPlaneDy*lastPlaneDy).toDouble()
                 val deltaMs=(frameNowMs-lastPlaneObservedAtMs).coerceIn(1L,600L).toDouble()
-                // Normalize displacement to a 200 ms reference interval. This keeps
-                // the movement score comparable at 5, 30 or 60 captured frames/sec.
                 val referenceDistance=d*200.0/deltaMs
                 lastMove=(lastMove*0.65+(referenceDistance/(w*0.08)).coerceIn(0.0,1.0)*0.35)
             }else{
@@ -214,16 +232,11 @@ class ScreenMonitorService : Service() {
             lastPlaneX=state.planeX
             lastPlaneY=state.planeY
             lastPlaneObservedAtMs=frameNowMs
-        }else{
-            missing++
-            if(lastPlaneObservedAtMs==0L || frameNowMs-lastPlaneObservedAtMs>600L){
-                lastPlaneDx=0f
-                lastPlaneDy=0f
-            }
+        }else if(lastPlaneObservedAtMs==0L || frameNowMs-lastPlaneObservedAtMs>600L){
+            lastPlaneDx=0f
+            lastPlaneDy=0f
         }
 
-        val central=centralChange(lastFrame,frame)
-        val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
         // Start/end the colour detector independently from video recording.
         // Use elapsed time, not frame counts, for baselines, trend windows and warning
         // confirmation. Android capture frame rate varies by device and workload.
@@ -279,7 +292,7 @@ class ScreenMonitorService : Service() {
                 if(indicatorLiveSinceMs==0L) indicatorLiveSinceMs=nowMs
 
                 if(!indicatorRoundActive && nowMs>=indicatorEndCooldownUntil &&
-                    indicatorLiveHits>=2 && nowMs-indicatorLiveSinceMs>=280L){
+                    indicatorLiveHits>=2 && nowMs-indicatorLiveSinceMs>=400L){
                     // A new round receives a fresh, time-normalized baseline.
                     indicatorRoundActive=true
                     indicatorRoundStartedAtMs=nowMs
@@ -321,7 +334,7 @@ class ScreenMonitorService : Service() {
             }
         }
 
-        if(indicatorRoundActive){
+        if(indicatorRoundActive && indicatorMetricSample){
             indicatorFrames++
             val indicatorTrend=changeTrend(indicatorChanges,nowMs)
             val planeEvidence=state.planeScore>=0.08
@@ -473,8 +486,11 @@ class ScreenMonitorService : Service() {
             }
         }
 
-        lastFrame?.recycle()
-        lastFrame=Bitmap.createBitmap(frame)
+        if(indicatorMetricSample){
+            lastFrame?.recycle()
+            lastFrame=Bitmap.createBitmap(frame)
+            lastFrameAtMs=frameNowMs
+        }
     }
 
     private fun startRound(w:Int,h:Int,density:Int){

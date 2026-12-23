@@ -253,10 +253,21 @@ class ScreenMonitorService : Service() {
             // gate: a weak/missed plane glyph must not prevent round recognition.
             val textLive=textVerifier.isVerified() &&
                 state.multiplierVisualScore>=0.07 && state.sceneScore>=0.08
-            val visualLive=(state.isLive &&
-                state.sceneScore>=0.16 &&
-                state.planeScore>=0.08 &&
-                state.multiplierVisualScore>=0.07) || textLive
+            val landscapeLayout=w>h
+            val visualLive=if(landscapeLayout){
+                // Landscape captures include ads and casino lobby screens in the
+                // user's source clips. Require OCR to identify a live multiplier
+                // plus Aviator branding or betting controls before accepting one.
+                textVerifier.isVerified() && state.isLive &&
+                    state.sceneScore>=0.16 &&
+                    state.planeScore>=0.08 &&
+                    state.multiplierVisualScore>=0.008
+            }else{
+                (state.isLive &&
+                    state.sceneScore>=0.16 &&
+                    state.planeScore>=0.08 &&
+                    state.multiplierVisualScore>=0.07) || textLive
+            }
 
             if(visualLive){
                 indicatorLiveHits=(indicatorLiveHits+1).coerceAtMost(8)

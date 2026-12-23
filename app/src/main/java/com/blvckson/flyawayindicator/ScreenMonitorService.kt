@@ -186,6 +186,7 @@ class ScreenMonitorService : Service() {
         textVerifier.inspect(frame)
         val state=detector.inspect(frame)
         val change=lastFrame?.let{frameDifference(it,frame)} ?: 0.0
+        val frameNowMs=SystemClock.elapsedRealtime()
         recentChanges.addLast(change)
         while(recentChanges.size>24)recentChanges.removeFirst()
         indicatorChanges.addLast(frameNowMs to change)
@@ -194,7 +195,6 @@ class ScreenMonitorService : Service() {
             indicatorChanges.removeFirst()
         }
 
-        val frameNowMs=SystemClock.elapsedRealtime()
         if(!state.planeX.isNaN() && !state.planeY.isNaN()){
             missing=0
             if(!lastPlaneX.isNaN() && lastPlaneObservedAtMs>0L &&
@@ -220,11 +220,6 @@ class ScreenMonitorService : Service() {
 
         val central=centralChange(lastFrame,frame)
         val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
-        val visualLive = state.isLive &&
-            state.sceneScore >= 0.16 &&
-            state.planeScore >= 0.08 &&
-            state.multiplierVisualScore >= 0.07
-
         // Start/end the colour detector independently from video recording.
         // Use elapsed time, not frame counts, for baselines, trend windows and warning
         // confirmation. Android capture frame rate varies by device and workload.

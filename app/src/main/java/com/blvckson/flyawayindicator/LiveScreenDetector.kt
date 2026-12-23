@@ -1,6 +1,7 @@
 package com.blvckson.flyawayindicator
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -17,24 +18,25 @@ data class LiveScreenState(
 /**
  * Conservative Aviator scene gate. A screen change alone is never evidence of a
  * round: we require a compact red aircraft-like visual in the flight region and
- * a separate central game/multiplier-area signal over several consecutive frames.
+ * a separate central game/multiplier-area signal.
+ *
+ * Live confirmation uses elapsed time and a short missed-frame tolerance rather
+ * than requiring a fixed number of frames at every capture rate.
  */
 class LiveScreenDetector {
     private var lastPlaneX = Float.NaN
     private var lastPlaneY = Float.NaN
-    private var stableHits = 0
-    private var missHits = 0
-    private var confidence = 0.0
+    private var candidateSinceMs = 0L
+    private var lastCandidateAtMs = 0L
+    private var candidateHits = 0
 
-    fun inspect(frame: Bitmap): LiveScreenState {
+    fun inspect(frame: Bitmap, nowMs: Long = SystemClock.elapsedRealtime()): LiveScreenState {
         val w = frame.width
         val h = frame.height
-        // Use a denser scan so a small red plane on a portrait phone is not
-        // skipped between sample points. OCR remains a separate start gate.
         val step = max(2, minOf(w, h) / 240)
         val gx0 = (w * 0.04).toInt()
         val gx1 = (w * 0.96).toInt()
-        val gy0 = (h * 0.08).toInt()
+        val gy0 = (h * if (w > h) 0.08 else 0.14).toInt()
         val gy1 = (h * 0.74).toInt()
         val cols = max(1, (gx1 - gx0 + step - 1) / step)
         val rows = max(1, (gy1 - gy0 + step - 1) / step)
@@ -57,13 +59,13 @@ class LiveScreenDetector {
             }
         }
 
-        // Find compact connected red objects rather than treating all red pixels
-        // on a changing screen (including red text/buttons) as an aircraft.
         val seen = BooleanArray(redMask.size)
         var bestCount = 0
         var bestX = Float.NaN
         var bestY = Float.NaN
         var bestAspect = 0.0
+        val maxComponentCount = max(160, redMask.size / 110)
+        val componentLimit = if (w > h) maxComponentCount else 160
         val queue = IntArray(redMask.size)
         for (start in redMask.indices) {
             if (!redMask[start] || seen[start]) continue
@@ -100,22 +102,18 @@ class LiveScreenDetector {
             val bw = max(1, maxX - minX + 1)
             val bh = max(1, maxY - minY + 1)
             val aspect = bw.toDouble() / bh
-            // Exclude broad red labels/buttons and tiny noise. Aircraft icon sizes
-            // vary with screen scale, so these are deliberately coarse bounds.
-            // Scale bounds with the sampled screen grid. Different phones and
-            // display scaling can make the same aircraft occupy different pixel counts.
-            val maxComponentCount=max(160, redMask.size/110)
-            val maxComponentWidth=max(30, cols/7)
-            val maxComponentHeight=max(22, rows/6)
+            val maxComponentWidth = max(30, cols / 7)
+            val maxComponentHeight = max(22, rows / 6)
+            // Preserve the established component-selection behavior. The OCR
+            // verifier now independently distinguishes white live multipliers
+            // from red results and waiting screens.
             val compact = count in 2..maxComponentCount &&
                 bw <= maxComponentWidth && bh <= maxComponentHeight &&
                 aspect in 0.30..5.2
             val cx = gx0 + (sumX / count * step).toFloat()
             val cy = gy0 + (sumY / count * step).toFloat()
-            // Ignore the very bottom UI and the far edges where unrelated red
-            // buttons/status indicators are commonly found.
-            val inFlightArea = cx in (w * 0.12f)..(w * 0.88f) &&
-                cy in (h * 0.12f)..(h * 0.68f)
+            val inFlightArea = cx in (w * 0.04f)..(w * 0.98f) &&
+                cy in (h * 0.08f)..(h * 0.56f)
             if (compact && inFlightArea && count > bestCount) {
                 bestCount = count
                 bestX = cx
@@ -124,12 +122,6 @@ class LiveScreenDetector {
             }
         }
 
-        var movementScore = 0.0
-        if (!bestX.isNaN() && !lastPlaneX.isNaN()) {
-            val d = sqrt((bestX - lastPlaneX) * (bestX - lastPlaneX) +
-                (bestY - lastPlaneY) * (bestY - lastPlaneY))
-            movementScore = (d / (w * 0.025)).coerceIn(0.0, 1.0)
-        }
         if (!bestX.isNaN()) {
             lastPlaneX = bestX
             lastPlaneY = bestY
@@ -144,25 +136,30 @@ class LiveScreenDetector {
         val sceneScore = (planeScore * 0.48 + central * 0.42 +
             brightScore.coerceIn(0.0, 1.0) * 0.10).coerceIn(0.0, 1.0)
 
-        // A compact aircraft-like red object AND the central game area are both
-        // mandatory. Require repeat confirmation; movement is supporting evidence,
-        // not a hard requirement, to tolerate paused/low-frame-rate capture.
-        val candidate = bestCount in 2..160 &&
+        val centralThreshold = if (w > h) 0.008 else 0.07
+        val candidate = bestCount in 2..componentLimit &&
             bestAspect in 0.35..4.8 &&
-            central >= 0.07 &&
+            central >= centralThreshold &&
             sceneScore >= 0.16
 
         if (candidate) {
-            stableHits = (stableHits + 1).coerceAtMost(6)
-            missHits = 0
-            confidence = (confidence + 0.20).coerceAtMost(1.0)
-        } else {
-            missHits = (missHits + 1).coerceAtMost(6)
-            stableHits = max(0, stableHits - 1)
-            confidence = (confidence - 0.22).coerceAtLeast(0.0)
+            if (lastCandidateAtMs == 0L || nowMs - lastCandidateAtMs > 650L) {
+                candidateSinceMs = nowMs
+                candidateHits = 1
+            } else {
+                candidateHits = (candidateHits + 1).coerceAtMost(8)
+            }
+            lastCandidateAtMs = nowMs
+        } else if (lastCandidateAtMs > 0L && nowMs - lastCandidateAtMs > 500L) {
+            candidateSinceMs = 0L
+            lastCandidateAtMs = 0L
+            candidateHits = 0
         }
 
-        val live = confidence >= 0.60 && stableHits >= 4 && missHits < 2
+        val candidateFresh = lastCandidateAtMs > 0L && nowMs - lastCandidateAtMs <= 500L
+        val candidateMature = candidateSinceMs > 0L && nowMs - candidateSinceMs >= 180L
+        val live = candidateHits >= 2 && candidateFresh && candidateMature
+
         return LiveScreenState(
             live, planeScore, central, sceneScore,
             bestX, bestY

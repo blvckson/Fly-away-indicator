@@ -219,6 +219,16 @@ class LiveScreenDetector {
         )
     }
 
+    fun reset() {
+        lastPlaneX = Float.NaN
+        lastPlaneY = Float.NaN
+        candidateSinceMs = 0L
+        lastCandidateAtMs = 0L
+        candidateHits = 0
+        lastPlaneAtMs = 0L
+        upRightHits = 0
+    }
+
     private fun centralAppearance(frame: Bitmap): Double {
         val w = frame.width
         val h = frame.height

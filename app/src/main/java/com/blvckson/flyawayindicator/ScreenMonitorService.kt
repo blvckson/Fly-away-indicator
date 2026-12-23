@@ -93,11 +93,17 @@ class ScreenMonitorService : Service() {
     private val recentChanges=ArrayDeque<Double>()
     // The indicator remains independent from recording/saving. Its own early-round
     // baseline prevents ordinary take-off animation from immediately turning it red.
-    private val indicatorChanges=ArrayDeque<Double>()
+    // Store frame changes with monotonic timestamps so detector behaviour does not
+    // change when the capture/replay frame rate changes.
+    private val indicatorChanges=ArrayDeque<Pair<Long,Double>>()
     private val indicatorBaseline=ArrayDeque<Double>()
     private var indicatorRoundActive=false
     private var indicatorLiveHits=0
-    private var indicatorMisses=0
+    private var indicatorLiveSinceMs=0L
+    private var indicatorNoLiveSinceMs=0L
+    private var indicatorRoundStartedAtMs=0L
+    private var indicatorBaselineStartedAtMs=0L
+    private var indicatorPreEvidenceSinceMs=0L
     private var indicatorPreScore=0.0
     private var indicatorPreHold=0
     private var indicatorPreDetected=false
@@ -106,6 +112,9 @@ class ScreenMonitorService : Service() {
     private var indicatorEndCooldownUntil=0L
     private var indicatorEndLatched=false
     private var indicatorRoundHadActivity=false
+    private var lastPlaneDx=0f
+    private var lastPlaneDy=0f
+    private var lastPlaneObservedAtMs=0L
 
     override fun onCreate(){
         super.onCreate()
@@ -179,18 +188,35 @@ class ScreenMonitorService : Service() {
         val change=lastFrame?.let{frameDifference(it,frame)} ?: 0.0
         recentChanges.addLast(change)
         while(recentChanges.size>24)recentChanges.removeFirst()
-        indicatorChanges.addLast(change)
-        while(indicatorChanges.size>36)indicatorChanges.removeFirst()
+        indicatorChanges.addLast(frameNowMs to change)
+        while(indicatorChanges.isNotEmpty() &&
+            (frameNowMs-indicatorChanges.first.first>2200L || indicatorChanges.size>240)){
+            indicatorChanges.removeFirst()
+        }
 
+        val frameNowMs=SystemClock.elapsedRealtime()
         if(!state.planeX.isNaN() && !state.planeY.isNaN()){
             missing=0
-            if(!lastPlaneX.isNaN()){
-                val d=sqrt((state.planeX-lastPlaneX)*(state.planeX-lastPlaneX)+(state.planeY-lastPlaneY)*(state.planeY-lastPlaneY))
+            if(!lastPlaneX.isNaN() && lastPlaneObservedAtMs>0L &&
+                frameNowMs-lastPlaneObservedAtMs<=450L){
+                lastPlaneDx=state.planeX-lastPlaneX
+                lastPlaneDy=state.planeY-lastPlaneY
+                val d=sqrt(lastPlaneDx*lastPlaneDx+lastPlaneDy*lastPlaneDy)
                 lastMove=(lastMove*0.65+(d/(w*0.08)).coerceIn(0.0,1.0)*0.35)
+            }else{
+                lastPlaneDx=0f
+                lastPlaneDy=0f
             }
             lastPlaneX=state.planeX
             lastPlaneY=state.planeY
-        }else missing++
+            lastPlaneObservedAtMs=frameNowMs
+        }else{
+            missing++
+            if(lastPlaneObservedAtMs==0L || frameNowMs-lastPlaneObservedAtMs>450L){
+                lastPlaneDx=0f
+                lastPlaneDy=0f
+            }
+        }
 
         val central=centralChange(lastFrame,frame)
         val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
@@ -200,16 +226,19 @@ class ScreenMonitorService : Service() {
             state.multiplierVisualScore >= 0.07
 
         // Start/end the colour detector independently from video recording.
-        // Do not let low-threshold movement alone trigger the pre-fly-away warning.
+        // Use elapsed time, not frame counts, for baselines, trend windows and warning
+        // confirmation. Android capture frame rate varies by device and workload.
         val endConfirmed=textVerifier.isEndConfirmed()
-        val nowMs=System.currentTimeMillis()
+        val nowMs=frameNowMs
         if(!endConfirmed) indicatorEndLatched=false
         if(endConfirmed){
-            // End markers can remain visible for several captured frames. Clear the
-            // warning once, then block re-arming until the end screen has passed.
             indicatorRoundActive=false
             indicatorLiveHits=0
-            indicatorMisses=0
+            indicatorLiveSinceMs=0L
+            indicatorNoLiveSinceMs=0L
+            indicatorRoundStartedAtMs=0L
+            indicatorBaselineStartedAtMs=0L
+            indicatorPreEvidenceSinceMs=0L
             indicatorPreScore=0.0
             indicatorPreHold=0
             indicatorPreDetected=false
@@ -218,44 +247,73 @@ class ScreenMonitorService : Service() {
             indicatorRoundHadActivity=false
             indicatorBaseline.clear()
             indicatorChanges.clear()
-            // Latch the end marker once. The OCR verifier can hold an end result
-            // briefly, so extending a long cooldown on every frame can skip the
-            // next short round entirely.
             if(!indicatorEndLatched){
                 indicatorEndCooldownUntil=nowMs+350L
                 indicatorEndLatched=true
             }
             publish("WAITING FOR NEXT ROUND",false,
                 "Round-end marker detected. Indicator reset; waiting for fresh live-round evidence.")
-        }else if(visualLive){
-            indicatorLiveHits=(indicatorLiveHits+1).coerceAtMost(5)
-            indicatorMisses=0
-            if(!indicatorRoundActive && nowMs>=indicatorEndCooldownUntil && indicatorLiveHits>=2){
-                // Every round starts with a fresh baseline and a green indicator.
-                indicatorRoundActive=true
-                indicatorPreScore=0.0
-                indicatorPreHold=0
-                indicatorPreDetected=false
-                indicatorFrames=0
-                indicatorBaselineScore=0.0
-                indicatorRoundHadActivity=false
-                indicatorBaseline.clear()
-                indicatorChanges.clear()
-                recentChanges.clear()
-                lastMove=0.0
-                lastPlaneX=Float.NaN
-                lastPlaneY=Float.NaN
-            }
         }else{
-            indicatorLiveHits=0
-            if(indicatorRoundActive) indicatorMisses=(indicatorMisses+1).coerceAtMost(24)
+            // OCR is a secondary live-screen confirmation path, not a mandatory
+            // gate: a weak/missed plane glyph must not prevent round recognition.
+            val textLive=textVerifier.isVerified() &&
+                state.multiplierVisualScore>=0.07 && state.sceneScore>=0.08
+            val visualLive=(state.isLive &&
+                state.sceneScore>=0.16 &&
+                state.planeScore>=0.08 &&
+                state.multiplierVisualScore>=0.07) || textLive
+
+            if(visualLive){
+                indicatorLiveHits=(indicatorLiveHits+1).coerceAtMost(8)
+                indicatorNoLiveSinceMs=0L
+                if(indicatorLiveSinceMs==0L) indicatorLiveSinceMs=nowMs
+
+                if(!indicatorRoundActive && nowMs>=indicatorEndCooldownUntil &&
+                    indicatorLiveHits>=2 && nowMs-indicatorLiveSinceMs>=280L){
+                    // A new round receives a fresh, time-normalized baseline.
+                    indicatorRoundActive=true
+                    indicatorRoundStartedAtMs=nowMs
+                    indicatorBaselineStartedAtMs=nowMs
+                    indicatorLiveSinceMs=0L
+                    indicatorNoLiveSinceMs=0L
+                    indicatorPreEvidenceSinceMs=0L
+                    indicatorPreScore=0.0
+                    indicatorPreHold=0
+                    indicatorPreDetected=false
+                    indicatorFrames=0
+                    indicatorBaselineScore=0.0
+                    indicatorRoundHadActivity=false
+                    indicatorBaseline.clear()
+                    indicatorChanges.clear()
+                    lastMove=0.0
+                    lastPlaneX=Float.NaN
+                    lastPlaneY=Float.NaN
+                    lastPlaneDx=0f
+                    lastPlaneDy=0f
+                    lastPlaneObservedAtMs=0L
+                }
+            }else{
+                indicatorLiveHits=0
+                indicatorLiveSinceMs=0L
+                if(indicatorRoundActive){
+                    // Only count a miss as a true screen exit when the plane is absent,
+                    // the central scene has become static, and OCR no longer confirms
+                    // the live game. Temporary plane-detection gaps do not end a round.
+                    val definitelyGone=!planePresent &&
+                        central<0.035 &&
+                        !textVerifier.isVerified()
+                    if(definitelyGone){
+                        if(indicatorNoLiveSinceMs==0L) indicatorNoLiveSinceMs=nowMs
+                    }else{
+                        indicatorNoLiveSinceMs=0L
+                    }
+                }
+            }
         }
 
         if(indicatorRoundActive){
             indicatorFrames++
-            // Use this round's own change history. A global history lets the
-            // previous round distort the trend and can leave the indicator green.
-            val indicatorTrend=changeTrend(indicatorChanges)
+            val indicatorTrend=changeTrend(indicatorChanges,nowMs)
             val planeEvidence=state.planeScore>=0.08
             val trendEvidence=indicatorTrend>=0.54
             val visualEvidence=central>=0.08
@@ -264,14 +322,14 @@ class ScreenMonitorService : Service() {
                 state.planeScore.coerceIn(0.0,1.0)*0.18+
                 lastMove.coerceIn(0.0,1.0)*0.22).coerceIn(0.0,1.0)
 
-            // Establish a short early-round baseline, then detect a sustained
-            // relative rise. This avoids fixed odds/time cut-offs and keeps the
-            // same rule usable for short, medium and long rounds.
-            if(indicatorFrames<=5){
+            // Collect a one-second opening baseline. This is identical in duration
+            // whether the phone captures 8, 30 or 60 frames per second.
+            if(nowMs-indicatorBaselineStartedAtMs<=1000L){
                 indicatorBaseline.addLast(candidate)
                 indicatorBaselineScore=indicatorBaseline.average()
             }
-            val baselineReady=indicatorFrames>5 && indicatorBaseline.isNotEmpty()
+            val baselineReady=nowMs-indicatorBaselineStartedAtMs>=1000L &&
+                indicatorBaseline.isNotEmpty()
             val aboveRoundBaseline=baselineReady &&
                 candidate>=max(0.18,indicatorBaselineScore*1.10) &&
                 candidate-indicatorBaselineScore>=0.015
@@ -281,41 +339,55 @@ class ScreenMonitorService : Service() {
                 (if(planeEvidence)1 else 0)+(if(movementEvidence)1 else 0)
             val pairedEvidence=(trendEvidence && (visualEvidence || movementEvidence || planeEvidence)) ||
                 (visualEvidence && movementEvidence) || (movementEvidence && planeEvidence)
-            // Position alone is not a pre-fly signal: the plane can reach the upper/right
-            // area early in a very long round. Require a meaningful surge above this
-            // round's own opening baseline plus corroborating movement/visual evidence.
-            val baselineRise = candidate - indicatorBaselineScore
-            val strongVisualSurge = indicatorTrend >= 0.64 &&
-                baselineRise >= 0.055 &&
-                candidate >= max(0.25, indicatorBaselineScore * 1.40)
-            val lateFlightRegion = planePresent &&
-                (state.planeX >= w * 0.78f || state.planeY <= h * 0.20f)
-            // Short rounds can end before the plane reaches the late-flight region;
-            // allow only a sharper, multi-signal surge in that case.
-            val strongShortRoundSignal = indicatorFrames >= 4 &&
-                indicatorTrend >= 0.78 &&
-                candidate >= max(0.34, indicatorBaselineScore + 0.10) &&
-                evidenceCount >= 3 && pairedEvidence
-            val preEvidence = strongVisualSurge &&
-                indicatorPreScore >= 0.25 &&
-                evidenceCount >= 2 && pairedEvidence &&
-                ((lateFlightRegion && (lastMove >= 0.075 || central >= 0.12)) ||
+            val baselineRise=candidate-indicatorBaselineScore
+            val strongVisualSurge=indicatorTrend>=0.68 &&
+                aboveRoundBaseline &&
+                baselineRise>=0.055 &&
+                candidate>=max(0.25,indicatorBaselineScore*1.40)
+
+            // In wide layouts the aircraft travels almost to the right edge before
+            // flying away. Require an upper-right endpoint, not merely x >= 78%.
+            val lateFlightRegion=planePresent && (
+                (state.planeX>=w*0.90f && state.planeY<=h*0.38f) ||
+                (state.planeY<=h*0.16f && state.planeX>=w*0.55f)
+            )
+            val upRightEvidence=lastPlaneDx>0f && lastPlaneDy<0f && lastMove>=0.05
+            // A short-round fallback still needs a strong, corroborated visual change
+            // sustained beyond the opening baseline; it cannot fire on four frames.
+            val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
+            val strongShortRoundSignal=roundElapsedMs>=1200L &&
+                indicatorTrend>=0.82 &&
+                candidate>=max(0.36,indicatorBaselineScore+0.13) &&
+                evidenceCount>=3 && pairedEvidence &&
+                central>=0.13 && movementEvidence
+
+            val preEvidence=strongVisualSurge &&
+                indicatorPreScore>=0.26 &&
+                evidenceCount>=3 && pairedEvidence &&
+                ((lateFlightRegion && (upRightEvidence || central>=0.14)) ||
                     strongShortRoundSignal)
+
             if(preEvidence){
                 indicatorRoundHadActivity=true
                 indicatorPreHold=(indicatorPreHold+1).coerceAtMost(7)
+                if(indicatorPreEvidenceSinceMs==0L) indicatorPreEvidenceSinceMs=nowMs
+                if(nowMs-indicatorPreEvidenceSinceMs>=450L) indicatorPreDetected=true
             }else{
                 indicatorPreHold=max(0,indicatorPreHold-1)
+                indicatorPreEvidenceSinceMs=0L
             }
-            // Require a sustained late-stage signal; don't flash red on one noisy frame.
-            if(indicatorPreHold>=3) indicatorPreDetected=true
 
-            // End screens can be missed by OCR. A sustained loss of live-game
-            // evidence ends this indicator cycle and guarantees a clean next round.
-            if(indicatorMisses>=18){
+            // Fallback only when there is sustained evidence that the game screen
+            // has actually gone away. No frame-count reset can split one long round
+            // or re-arm a second warning after a brief detector miss.
+            if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=2600L){
                 indicatorRoundActive=false
                 indicatorLiveHits=0
-                indicatorMisses=0
+                indicatorLiveSinceMs=0L
+                indicatorNoLiveSinceMs=0L
+                indicatorRoundStartedAtMs=0L
+                indicatorBaselineStartedAtMs=0L
+                indicatorPreEvidenceSinceMs=0L
                 indicatorPreScore=0.0
                 indicatorPreHold=0
                 indicatorPreDetected=false
@@ -325,7 +397,7 @@ class ScreenMonitorService : Service() {
                 indicatorBaseline.clear()
                 indicatorChanges.clear()
                 publish("WAITING FOR NEXT ROUND",false,
-                    "Live-round evidence ended. Indicator reset and ready for the next round.")
+                    "The live game screen disappeared for a sustained period. Indicator reset for the next round.")
             }
         }
 
@@ -406,6 +478,9 @@ class ScreenMonitorService : Service() {
         lastRedRead=0L
         lastPlaneX=Float.NaN
         lastPlaneY=Float.NaN
+        lastPlaneDx=0f
+        lastPlaneDy=0f
+        lastPlaneObservedAtMs=0L
         planeSeenInRound=false
         planeMissingSinceMs=0L
         recentChanges.clear()
@@ -468,12 +543,20 @@ class ScreenMonitorService : Service() {
         }
     }
 
-    private fun changeTrend(history:ArrayDeque<Double> = recentChanges):Double{
-        if(history.isEmpty())return 0.0
-        val a=history.toList()
-        val early=a.take(max(1,a.size/2)).average()
-        val late=a.takeLast(max(1,a.size/2)).average()
-        return ((late-early)/max(0.012,early+0.012)+0.5).coerceIn(0.0,1.0)
+    private fun changeTrend(history:ArrayDeque<Pair<Long,Double>>,nowMs:Long):Double{
+        if(history.size<4)return 0.0
+        val a=history.filter{nowMs-it.first<=2200L}
+        if(a.size<4)return 0.0
+        val first=a.first().first
+        val last=a.last().first
+        if(last-first<500L)return 0.0
+        val split=first+(last-first)/2L
+        val early=a.filter{it.first<=split}.map{it.second}
+        val late=a.filter{it.first>split}.map{it.second}
+        if(early.isEmpty() || late.isEmpty())return 0.0
+        val earlyMean=early.average()
+        val lateMean=late.average()
+        return ((lateMean-earlyMean)/max(0.012,earlyMean+0.012)+0.5).coerceIn(0.0,1.0)
     }
 
     private fun centralChange(a:Bitmap?,b:Bitmap):Double{

@@ -267,9 +267,9 @@ class ScreenMonitorService : Service() {
             publish("WAITING FOR NEXT ROUND",false,
                 "Round-end marker detected. Indicator reset; waiting for fresh live-round evidence.")
         }else{
-            // A round may arm only when OCR confirms a white multiplier in the
-            // active chart. The visual red-component detector alone can mistake
-            // promotional graphics/interstitials for the aircraft in portrait clips.
+            // Accept either a verified white multiplier in the chart or a
+            // continuous moving-aircraft track. OCR gets a grace window for brief
+            // misses; static red UI elements cannot arm a round by themselves.
             val landscapeLayout=w>h
             val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
             val textLive=textVerifier.isVerified() &&
@@ -422,7 +422,7 @@ class ScreenMonitorService : Service() {
             // Fallback only when there is sustained evidence that the game screen
             // has actually gone away. No frame-count reset can split one long round
             // or re-arm a second warning after a brief detector miss.
-            if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=2600L){
+            if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=1600L){
                 detector.reset()
                 indicatorRoundActive=false
                 indicatorLiveHits=0

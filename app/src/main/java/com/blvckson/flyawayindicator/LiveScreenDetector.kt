@@ -66,6 +66,8 @@ class LiveScreenDetector {
         var bestX = Float.NaN
         var bestY = Float.NaN
         var bestAspect = 0.0
+        val maxComponentCount=max(160, redMask.size/110)
+        val componentLimit=if(w>h) maxComponentCount else 160
         val queue = IntArray(redMask.size)
         for (start in redMask.indices) {
             if (!redMask[start] || seen[start]) continue
@@ -106,7 +108,6 @@ class LiveScreenDetector {
             // vary with screen scale, so these are deliberately coarse bounds.
             // Scale bounds with the sampled screen grid. Different phones and
             // display scaling can make the same aircraft occupy different pixel counts.
-            val maxComponentCount=max(160, redMask.size/110)
             val maxComponentWidth=max(30, cols/7)
             val maxComponentHeight=max(22, rows/6)
             val compact = count in 2..maxComponentCount &&
@@ -157,7 +158,6 @@ class LiveScreenDetector {
         // occupies only a small portion of the central scan. Use a lower density
         // threshold there, but let the service require OCR confirmation on landscape.
         val centralThreshold = if (w > h) 0.008 else 0.07
-        val componentLimit = if (w > h) maxComponentCount else 160
         val candidate = bestCount in 2..componentLimit &&
             bestAspect in 0.35..4.8 &&
             central >= centralThreshold &&

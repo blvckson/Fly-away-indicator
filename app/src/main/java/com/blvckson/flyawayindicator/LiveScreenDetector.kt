@@ -151,9 +151,13 @@ class LiveScreenDetector {
         // A compact aircraft-like red object AND the central game area are both
         // mandatory. Require repeat confirmation; movement is supporting evidence,
         // not a hard requirement, to tolerate paused/low-frame-rate capture.
-        val candidate = bestCount in 2..160 &&
+        // On wide Aviator layouts the chart is mostly black and the multiplier
+        // occupies only a small portion of the central scan. Use a lower density
+        // threshold there, but let the service require OCR confirmation on landscape.
+        val centralThreshold = if (w > h) 0.008 else 0.07
+        val candidate = bestCount in 2..maxComponentCount &&
             bestAspect in 0.35..4.8 &&
-            central >= 0.07 &&
+            central >= centralThreshold &&
             sceneScore >= 0.16
 
         if (candidate) {

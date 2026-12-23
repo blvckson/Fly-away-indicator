@@ -107,9 +107,8 @@ class ScreenMonitorService : Service() {
     private var indicatorNoLiveSinceMs=0L
     private var indicatorRoundStartedAtMs=0L
     private var indicatorBaselineStartedAtMs=0L
-    private var indicatorPreEvidenceSinceMs=0L
+    private val indicatorPreEvidenceContinuity = PreFlyEvidenceContinuity()
     private var indicatorPreScore=0.0
-    private var indicatorPreHold=0
     private var indicatorPreDetected=false
     private var indicatorFrames=0
     private var indicatorBaselineScore=0.0
@@ -251,9 +250,8 @@ class ScreenMonitorService : Service() {
             indicatorNoLiveSinceMs=0L
             indicatorRoundStartedAtMs=0L
             indicatorBaselineStartedAtMs=0L
-            indicatorPreEvidenceSinceMs=0L
+            indicatorPreEvidenceContinuity.reset()
             indicatorPreScore=0.0
-            indicatorPreHold=0
             indicatorPreDetected=false
             indicatorFrames=0
             indicatorBaselineScore=0.0
@@ -298,9 +296,8 @@ class ScreenMonitorService : Service() {
                     indicatorBaselineStartedAtMs=nowMs
                     indicatorLiveSinceMs=0L
                     indicatorNoLiveSinceMs=0L
-                    indicatorPreEvidenceSinceMs=0L
+                    indicatorPreEvidenceContinuity.reset()
                     indicatorPreScore=0.0
-                    indicatorPreHold=0
                     indicatorPreDetected=false
                     indicatorFrames=0
                     indicatorBaselineScore=0.0
@@ -407,16 +404,16 @@ class ScreenMonitorService : Service() {
 
             if(preEvidence){
                 indicatorRoundHadActivity=true
-                indicatorPreHold=(indicatorPreHold+1).coerceAtMost(7)
-                if(indicatorPreEvidenceSinceMs==0L) indicatorPreEvidenceSinceMs=nowMs
-                // A very sharp, multi-signal change can be the only visible cue in
-                // rounds that end before the aircraft reaches the upper-right region.
-                if(strongShortRoundSignal || nowMs-indicatorPreEvidenceSinceMs>=450L){
-                    indicatorPreDetected=true
-                }
-            }else{
-                indicatorPreHold=max(0,indicatorPreHold-1)
-                indicatorPreEvidenceSinceMs=0L
+            }
+            // Preserve the warning-confirmation window across brief aircraft/OCR
+            // dropouts. This does not weaken the evidence gate or allow one noisy
+            // frame to warn: confirmation still needs multiple positives over time.
+            if(indicatorPreEvidenceContinuity.observe(
+                    evidence=preEvidence,
+                    nowMs=nowMs,
+                    strongSignal=strongShortRoundSignal
+                )){
+                indicatorPreDetected=true
             }
 
             // Fallback only when there is sustained evidence that the game screen
@@ -430,9 +427,8 @@ class ScreenMonitorService : Service() {
                 indicatorNoLiveSinceMs=0L
                 indicatorRoundStartedAtMs=0L
                 indicatorBaselineStartedAtMs=0L
-                indicatorPreEvidenceSinceMs=0L
+                indicatorPreEvidenceContinuity.reset()
                 indicatorPreScore=0.0
-                indicatorPreHold=0
                 indicatorPreDetected=false
                 indicatorFrames=0
                 indicatorBaselineScore=0.0

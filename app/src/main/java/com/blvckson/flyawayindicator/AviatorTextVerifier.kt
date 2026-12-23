@@ -25,10 +25,14 @@ class AviatorTextVerifier {
         busy = true
         lastResultAt = now
 
-        val left = (frame.width * 0.10f).toInt().coerceIn(0, frame.width - 1)
-        val top = (frame.height * 0.08f).toInt().coerceIn(0, frame.height - 1)
+        val landscape = frame.width > frame.height
+        // Landscape Aviator places the live multiplier in the chart centre and
+        // branding/history along the header. Exclude history pills and side panels:
+        // they can contain stale multipliers unrelated to the current flight.
+        val left = (frame.width * (if (landscape) 0.18f else 0.10f)).toInt().coerceIn(0, frame.width - 1)
+        val top = (frame.height * (if (landscape) 0.12f else 0.08f)).toInt().coerceIn(0, frame.height - 1)
         val right = (frame.width * 0.90f).toInt().coerceIn(left + 1, frame.width)
-        val bottom = (frame.height * 0.78f).toInt().coerceIn(top + 1, frame.height)
+        val bottom = (frame.height * (if (landscape) 0.70f else 0.78f)).toInt().coerceIn(top + 1, frame.height)
         var crop: Bitmap? = null
         var enlarged: Bitmap? = null
         try {
@@ -62,7 +66,10 @@ class AviatorTextVerifier {
                     val betControl = text.contains("bet") &&
                         (text.contains("auto") || text.contains("cash out") ||
                          text.contains("cashout"))
-                    val match = multiplier && (aviatorWord || betControl)
+                    // On landscape captures the chart-region multiplier is the
+                    // OCR signal; ScreenMonitorService independently requires a
+                    // detected aircraft component before it accepts a live round.
+                    val match = multiplier && (landscape || aviatorWord || betControl)
                     if (match) {
                         consecutiveMatches = (consecutiveMatches + 1).coerceAtMost(4)
                         if (consecutiveMatches >= 2) {

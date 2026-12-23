@@ -335,7 +335,7 @@ class ScreenMonitorService : Service() {
             val pairedEvidence=(trendEvidence && (visualEvidence || movementEvidence || planeEvidence)) ||
                 (visualEvidence && movementEvidence) || (movementEvidence && planeEvidence)
             val baselineRise=candidate-indicatorBaselineScore
-            val strongVisualSurge=indicatorTrend>=0.68 &&
+            val strongVisualSurge=indicatorTrend>=0.45 &&
                 aboveRoundBaseline &&
                 baselineRise>=0.055 &&
                 candidate>=max(0.25,indicatorBaselineScore*1.40)
@@ -351,22 +351,25 @@ class ScreenMonitorService : Service() {
             // sustained beyond the opening baseline; it cannot fire on four frames.
             val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
             val strongShortRoundSignal=roundElapsedMs>=1200L &&
-                indicatorTrend>=0.82 &&
-                candidate>=max(0.36,indicatorBaselineScore+0.13) &&
+                indicatorTrend>=0.90 &&
+                candidate>=0.74 &&
                 evidenceCount>=3 && pairedEvidence &&
-                central>=0.13 && movementEvidence
+                planePresent && central>=0.14 && movementEvidence
 
             val preEvidence=strongVisualSurge &&
                 indicatorPreScore>=0.26 &&
                 evidenceCount>=3 && pairedEvidence &&
-                ((lateFlightRegion && (upRightEvidence || central>=0.14)) ||
-                    strongShortRoundSignal)
+                (lateFlightRegion || strongShortRoundSignal)
 
             if(preEvidence){
                 indicatorRoundHadActivity=true
                 indicatorPreHold=(indicatorPreHold+1).coerceAtMost(7)
                 if(indicatorPreEvidenceSinceMs==0L) indicatorPreEvidenceSinceMs=nowMs
-                if(nowMs-indicatorPreEvidenceSinceMs>=450L) indicatorPreDetected=true
+                // A very sharp, multi-signal change can be the only visible cue in
+                // rounds that end before the aircraft reaches the upper-right region.
+                if(strongShortRoundSignal || nowMs-indicatorPreEvidenceSinceMs>=450L){
+                    indicatorPreDetected=true
+                }
             }else{
                 indicatorPreHold=max(0,indicatorPreHold-1)
                 indicatorPreEvidenceSinceMs=0L

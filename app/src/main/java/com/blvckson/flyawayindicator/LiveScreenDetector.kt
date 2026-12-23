@@ -116,8 +116,10 @@ class LiveScreenDetector {
             // buttons/status indicators are commonly found.
             // Wide desktop/browser layouts place the aircraft close to the
             // right boundary; keep the playable chart area without admitting side panels.
+            // The playable chart ends above the betting controls; exclude red
+            // controls below it while retaining the full horizontal flight path.
             val inFlightArea = cx in (w * 0.04f)..(w * 0.98f) &&
-                cy in (h * 0.08f)..(h * 0.74f)
+                cy in (h * 0.08f)..(h * 0.56f)
             if (compact && inFlightArea && count > bestCount) {
                 bestCount = count
                 bestX = cx

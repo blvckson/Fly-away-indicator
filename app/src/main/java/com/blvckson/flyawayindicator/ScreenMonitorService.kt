@@ -269,20 +269,20 @@ class ScreenMonitorService : Service() {
             // A round may arm only when OCR confirms a white multiplier in the
             // active chart. The visual red-component detector alone can mistake
             // promotional graphics/interstitials for the aircraft in portrait clips.
-            val textLive=textVerifier.isVerified() &&
-                state.multiplierVisualScore>=0.07 && state.sceneScore>=0.08
             val landscapeLayout=w>h
-            val visualLive=if(landscapeLayout){
-                // Landscape still requires both a verified chart multiplier and
-                // independent aircraft/scene evidence.
-                textVerifier.isVerified() && state.isLive &&
-                    state.sceneScore>=0.16 &&
-                    state.planeScore>=0.08 &&
-                    state.multiplierVisualScore>=0.008
-            }else{
-                // Do not let an unverified red object start or re-arm a portrait round.
-                textLive
-            }
+            val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
+            val textLive=textVerifier.isVerified() &&
+                state.multiplierVisualScore>=chartAppearanceFloor &&
+                state.sceneScore>=0.08
+            // OCR is the strongest round-start anchor, but it can miss fast rounds.
+            // The fallback therefore requires a continuous upward/right aircraft
+            // track, not merely a red component or a changing promotional graphic.
+            val movingAircraftLive=state.isLive &&
+                state.sceneScore>=0.16 &&
+                state.planeScore>=0.08 &&
+                state.multiplierVisualScore>=chartAppearanceFloor &&
+                state.planeMotionScore>=0.35
+            val visualLive=textLive || movingAircraftLive
 
             if(visualLive){
                 indicatorLiveHits=(indicatorLiveHits+1).coerceAtMost(8)
@@ -321,7 +321,9 @@ class ScreenMonitorService : Service() {
                     // the central scene has become static, and OCR no longer confirms
                     // the live game. Temporary plane-detection gaps do not end a round.
                     val definitelyGone=!planePresent &&
-                        central<0.035 &&
+                        central<0.045 &&
+                        state.sceneScore<0.10 &&
+                        state.planeMotionScore<0.10 &&
                         !textVerifier.isVerified()
                     if(definitelyGone){
                         if(indicatorNoLiveSinceMs==0L) indicatorNoLiveSinceMs=nowMs
@@ -343,13 +345,13 @@ class ScreenMonitorService : Service() {
                 state.planeScore.coerceIn(0.0,1.0)*0.18+
                 lastMove.coerceIn(0.0,1.0)*0.22).coerceIn(0.0,1.0)
 
-            // Collect a one-second opening baseline. This is identical in duration
-            // whether the phone captures 8, 30 or 60 frames per second.
-            if(nowMs-indicatorBaselineStartedAtMs<=1000L){
+            // Collect a short, elapsed-time opening baseline. A full second delayed
+            // warning eligibility in the shortest completed rounds.
+            if(nowMs-indicatorBaselineStartedAtMs<=650L){
                 indicatorBaseline.addLast(candidate)
                 indicatorBaselineScore=indicatorBaseline.average()
             }
-            val baselineReady=nowMs-indicatorBaselineStartedAtMs>=1000L &&
+            val baselineReady=nowMs-indicatorBaselineStartedAtMs>=650L &&
                 indicatorBaseline.isNotEmpty()
             val aboveRoundBaseline=baselineReady &&
                 candidate>=max(0.18,indicatorBaselineScore*1.10) &&
@@ -366,28 +368,41 @@ class ScreenMonitorService : Service() {
                 baselineRise>=0.055 &&
                 candidate>=max(0.25,indicatorBaselineScore*1.40)
 
-            // In wide layouts the aircraft travels almost to the right edge before
-            // flying away. Require an upper-right endpoint, not merely x >= 78%.
+            // The trajectory endpoint is layout-aware. Portrait Aviator charts
+            // place the aircraft inside a narrower upper-right flight region.
+            val portraitLayout=h>w
             val lateFlightRegion=planePresent && (
-                (state.planeX>=w*0.90f && state.planeY<=h*0.38f) ||
-                (state.planeY<=h*0.16f && state.planeX>=w*0.55f)
+                (state.planeX>=w*(if(portraitLayout) 0.82f else 0.90f) &&
+                    state.planeY<=h*(if(portraitLayout) 0.42f else 0.38f)) ||
+                (state.planeY<=h*(if(portraitLayout) 0.18f else 0.16f) &&
+                    state.planeX>=w*0.55f)
             )
-            val upRightEvidence=lastPlaneDx>0f && lastPlaneDy<0f && lastMove>=0.05
-            // A short-round fallback still needs a strong, corroborated visual change
-            // sustained beyond the opening baseline; it cannot fire on four frames.
+            // Direction is now part of the warning gate. Previously this signal was
+            // calculated but never used, allowing stationary red shapes to qualify.
+            val upRightEvidence=lastPlaneDx>=w*0.001f &&
+                lastPlaneDy<=h*0.003f &&
+                lastMove>=0.045 &&
+                state.planeMotionScore>=0.35
             val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
             val shortFlightRegion=planePresent &&
-                state.planeX>=w*0.45f && state.planeY<=h*0.45f
-            val strongShortRoundSignal=roundElapsedMs>=1200L &&
-                indicatorTrend>=0.90 &&
-                candidate>=0.74 &&
+                state.planeX>=w*0.56f && state.planeY<=h*0.46f
+            val strongShortRoundSignal=roundElapsedMs>=900L &&
+                indicatorTrend>=0.78 &&
+                candidate>=0.62 &&
                 evidenceCount>=3 && pairedEvidence &&
-                shortFlightRegion && central>=0.14 && movementEvidence
+                shortFlightRegion && central>=0.12 &&
+                movementEvidence && upRightEvidence
 
-            val preEvidence=strongVisualSurge &&
+            val terminalMotionSurge=lateFlightRegion && upRightEvidence &&
+                indicatorTrend>=0.45 &&
+                indicatorPreScore>=0.24 &&
+                evidenceCount>=2 && pairedEvidence
+
+            val preEvidence=(strongVisualSurge &&
                 indicatorPreScore>=0.26 &&
                 evidenceCount>=3 && pairedEvidence &&
-                (lateFlightRegion || strongShortRoundSignal)
+                lateFlightRegion && upRightEvidence) ||
+                strongShortRoundSignal || terminalMotionSurge
 
             if(preEvidence){
                 indicatorRoundHadActivity=true

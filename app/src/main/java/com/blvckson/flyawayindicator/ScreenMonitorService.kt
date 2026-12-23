@@ -198,11 +198,15 @@ class ScreenMonitorService : Service() {
         if(!state.planeX.isNaN() && !state.planeY.isNaN()){
             missing=0
             if(!lastPlaneX.isNaN() && lastPlaneObservedAtMs>0L &&
-                frameNowMs-lastPlaneObservedAtMs<=450L){
+                frameNowMs-lastPlaneObservedAtMs<=600L){
                 lastPlaneDx=state.planeX-lastPlaneX
                 lastPlaneDy=state.planeY-lastPlaneY
-                val d=sqrt(lastPlaneDx*lastPlaneDx+lastPlaneDy*lastPlaneDy)
-                lastMove=(lastMove*0.65+(d/(w*0.08)).coerceIn(0.0,1.0)*0.35)
+                val d=sqrt(lastPlaneDx*lastPlaneDx+lastPlaneDy*lastPlaneDy).toDouble()
+                val deltaMs=(frameNowMs-lastPlaneObservedAtMs).coerceIn(1L,600L).toDouble()
+                // Normalize displacement to a 200 ms reference interval. This keeps
+                // the movement score comparable at 5, 30 or 60 captured frames/sec.
+                val referenceDistance=d*200.0/deltaMs
+                lastMove=(lastMove*0.65+(referenceDistance/(w*0.08)).coerceIn(0.0,1.0)*0.35)
             }else{
                 lastPlaneDx=0f
                 lastPlaneDy=0f
@@ -212,7 +216,7 @@ class ScreenMonitorService : Service() {
             lastPlaneObservedAtMs=frameNowMs
         }else{
             missing++
-            if(lastPlaneObservedAtMs==0L || frameNowMs-lastPlaneObservedAtMs>450L){
+            if(lastPlaneObservedAtMs==0L || frameNowMs-lastPlaneObservedAtMs>600L){
                 lastPlaneDx=0f
                 lastPlaneDy=0f
             }

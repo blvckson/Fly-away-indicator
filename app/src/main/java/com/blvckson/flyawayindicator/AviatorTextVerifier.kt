@@ -21,6 +21,7 @@ class AviatorTextVerifier {
     @Volatile private var busy = false
     @Volatile private var verifiedUntil = 0L
     @Volatile private var consecutiveMatches = 0
+    @Volatile private var lastWhiteMatchAt = 0L
     @Volatile private var lastResultAt = 0L
     @Volatile private var lastResult = "Waiting for live chart multiplier"
     @Volatile private var endedUntil = 0L
@@ -98,9 +99,11 @@ class AviatorTextVerifier {
                     // FLEW AWAY, the waiting interstitial, or a red chart multiplier
                     // is a round-end/reset cue. A previous result multiplier must not
                     // keep the live detector armed if OCR misses the words.
+                    val resultAt = System.currentTimeMillis()
                     if (flewAwayText || waitingForNextRound || redChartMultiplier) {
-                        endedUntil = System.currentTimeMillis() + 1800L
+                        endedUntil = resultAt + 1800L
                         consecutiveMatches = 0
+                        lastWhiteMatchAt = 0L
                         verifiedUntil = 0L
                         lastResult = when {
                             flewAwayText -> "Aviator round end confirmed: FLEW AWAY"
@@ -108,26 +111,49 @@ class AviatorTextVerifier {
                             else -> "Red chart multiplier confirmed; round end/reset"
                         }
                     } else if (whiteChartMultiplier) {
-                        endedUntil = 0L
-                        consecutiveMatches = (consecutiveMatches + 1).coerceAtMost(4)
-                        if (consecutiveMatches >= 2) {
-                            verifiedUntil = System.currentTimeMillis() + 1800L
-                            lastResult = "Live chart multiplier confirmed"
+                        // OCR is asynchronous and can miss adjacent frames. Count
+                        // confirmations across a 1.1 s window instead of requiring
+                        // uninterrupted frame-by-frame recognition.
+                        consecutiveMatches = if (
+                            lastWhiteMatchAt > 0L && resultAt - lastWhiteMatchAt <= 1100L
+                        ) {
+                            (consecutiveMatches + 1).coerceAtMost(4)
                         } else {
-                            lastResult = "Confirming live chart multiplier (" + consecutiveMatches + "/2)"
+                            1
+                        }
+                        lastWhiteMatchAt = resultAt
+                        endedUntil = 0L
+                        // One geometrically valid white chart multiplier gives a
+                        // short start lease; a second hit extends it. The round
+                        // state machine then latches the round until explicit end.
+                        verifiedUntil = resultAt + if (consecutiveMatches >= 2) 1800L else 900L
+                        lastResult = if (consecutiveMatches >= 2) {
+                            "Live chart multiplier confirmed"
+                        } else {
+                            "Live chart multiplier sighted; awaiting repeat confirmation"
                         }
                     } else {
-                        consecutiveMatches = 0
-                        verifiedUntil = 0L
-                        if (System.currentTimeMillis() > endedUntil) {
+                        // Keep a recent positive OCR result alive through transient
+                        // recognition gaps. Expire only after its time lease ends.
+                        if (resultAt > verifiedUntil) {
+                            consecutiveMatches = 0
+                            lastWhiteMatchAt = 0L
+                            verifiedUntil = 0L
+                        }
+                        if (resultAt > endedUntil && resultAt > verifiedUntil) {
                             lastResult = "Waiting for live chart multiplier"
                         }
                     }
                 }
                 .addOnFailureListener {
-                    consecutiveMatches = 0
-                    verifiedUntil = 0L
-                    lastResult = "Chart multiplier OCR failed; live confirmation withheld"
+                    // A transient ML Kit failure must not cancel a recently
+                    // confirmed round. The verification lease expires naturally.
+                    if (System.currentTimeMillis() > verifiedUntil) {
+                        consecutiveMatches = 0
+                        lastWhiteMatchAt = 0L
+                        verifiedUntil = 0L
+                    }
+                    lastResult = "Chart multiplier OCR unavailable; retaining recent confirmation briefly"
                 }
                 .addOnCompleteListener {
                     try { enlarged?.recycle() } catch (_: Throwable) {}
@@ -138,9 +164,12 @@ class AviatorTextVerifier {
             try { enlarged?.recycle() } catch (_: Throwable) {}
             try { crop?.recycle() } catch (_: Throwable) {}
             busy = false
-            consecutiveMatches = 0
-            verifiedUntil = 0L
-            lastResult = "Chart multiplier OCR unavailable"
+            if (System.currentTimeMillis() > verifiedUntil) {
+                consecutiveMatches = 0
+                lastWhiteMatchAt = 0L
+                verifiedUntil = 0L
+            }
+            lastResult = "Chart multiplier OCR unavailable; retaining recent confirmation briefly"
         }
     }
 
@@ -176,7 +205,7 @@ class AviatorTextVerifier {
     }
 
     fun isVerified(now: Long = System.currentTimeMillis()): Boolean =
-        consecutiveMatches >= 2 && now <= verifiedUntil
+        consecutiveMatches >= 1 && now <= verifiedUntil
 
     fun isEndConfirmed(now: Long = System.currentTimeMillis()): Boolean = now <= endedUntil
 

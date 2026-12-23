@@ -20,17 +20,15 @@ data class LiveScreenState(
  * round: we require a compact red aircraft-like visual in the flight region and
  * a separate central game/multiplier-area signal.
  *
- * Live confirmation is elapsed-time based, not a fixed number of captured frames,
- * so different capture frame rates do not change the arming delay.
+ * Live confirmation uses elapsed time and a short missed-frame tolerance rather
+ * than requiring a fixed number of frames at every capture rate.
  */
 class LiveScreenDetector {
     private var lastPlaneX = Float.NaN
     private var lastPlaneY = Float.NaN
-    private var lastInspectAtMs = 0L
     private var candidateSinceMs = 0L
     private var lastCandidateAtMs = 0L
-    private var missSinceMs = 0L
-    private var confidence = 0.0
+    private var candidateHits = 0
 
     fun inspect(frame: Bitmap, nowMs: Long = SystemClock.elapsedRealtime()): LiveScreenState {
         val w = frame.width
@@ -106,10 +104,10 @@ class LiveScreenDetector {
             val aspect = bw.toDouble() / bh
             val maxComponentWidth = max(30, cols / 7)
             val maxComponentHeight = max(22, rows / 6)
-            // Reject components too large to be the aircraft before selecting the
-            // best candidate. Previously oversized red outcome text could still
-            // populate planeX/planeY and masquerade as a visible aircraft.
-            val compact = count in 2..componentLimit &&
+            // Preserve the established component-selection behavior. The OCR
+            // verifier now independently distinguishes white live multipliers
+            // from red results and waiting screens.
+            val compact = count in 2..maxComponentCount &&
                 bw <= maxComponentWidth && bh <= maxComponentHeight &&
                 aspect in 0.30..5.2
             val cx = gx0 + (sumX / count * step).toFloat()
@@ -124,12 +122,6 @@ class LiveScreenDetector {
             }
         }
 
-        var movementScore = 0.0
-        if (!bestX.isNaN() && !lastPlaneX.isNaN()) {
-            val d = sqrt((bestX - lastPlaneX) * (bestX - lastPlaneX) +
-                (bestY - lastPlaneY) * (bestY - lastPlaneY))
-            movementScore = (d / (w * 0.025)).coerceIn(0.0, 1.0)
-        }
         if (!bestX.isNaN()) {
             lastPlaneX = bestX
             lastPlaneY = bestY
@@ -150,32 +142,23 @@ class LiveScreenDetector {
             central >= centralThreshold &&
             sceneScore >= 0.16
 
-        val elapsedMs = if (lastInspectAtMs > 0L)
-            (nowMs - lastInspectAtMs).coerceIn(1L, 600L) else 0L
-        lastInspectAtMs = nowMs
         if (candidate) {
             if (lastCandidateAtMs == 0L || nowMs - lastCandidateAtMs > 650L) {
                 candidateSinceMs = nowMs
+                candidateHits = 1
+            } else {
+                candidateHits = (candidateHits + 1).coerceAtMost(8)
             }
             lastCandidateAtMs = nowMs
-            missSinceMs = 0L
-            if (elapsedMs > 0L) {
-                confidence = (confidence + elapsedMs / 420.0).coerceAtMost(1.0)
-            }
-        } else {
-            if (missSinceMs == 0L) missSinceMs = nowMs
-            if (elapsedMs > 0L) {
-                confidence = (confidence - elapsedMs / 350.0).coerceAtLeast(0.0)
-            }
-            if (nowMs - missSinceMs >= 350L) {
-                candidateSinceMs = 0L
-                lastCandidateAtMs = 0L
-            }
+        } else if (lastCandidateAtMs > 0L && nowMs - lastCandidateAtMs > 500L) {
+            candidateSinceMs = 0L
+            lastCandidateAtMs = 0L
+            candidateHits = 0
         }
 
-        val candidateFresh = lastCandidateAtMs > 0L && nowMs - lastCandidateAtMs <= 650L
-        val candidateMature = candidateSinceMs > 0L && nowMs - candidateSinceMs >= 320L
-        val live = confidence >= 0.60 && candidateFresh && candidateMature
+        val candidateFresh = lastCandidateAtMs > 0L && nowMs - lastCandidateAtMs <= 500L
+        val candidateMature = candidateSinceMs > 0L && nowMs - candidateSinceMs >= 180L
+        val live = candidateHits >= 2 && candidateFresh && candidateMature
 
         return LiveScreenState(
             live, planeScore, central, sceneScore,

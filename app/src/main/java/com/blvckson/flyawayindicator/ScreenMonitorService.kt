@@ -244,6 +244,7 @@ class ScreenMonitorService : Service() {
         val nowMs=frameNowMs
         if(!endConfirmed) indicatorEndLatched=false
         if(endConfirmed){
+            detector.reset()
             indicatorRoundActive=false
             indicatorLiveHits=0
             indicatorLiveSinceMs=0L
@@ -422,6 +423,7 @@ class ScreenMonitorService : Service() {
             // has actually gone away. No frame-count reset can split one long round
             // or re-arm a second warning after a brief detector miss.
             if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=2600L){
+                detector.reset()
                 indicatorRoundActive=false
                 indicatorLiveHits=0
                 indicatorLiveSinceMs=0L

@@ -12,7 +12,8 @@ data class LiveScreenState(
     val multiplierVisualScore: Double,
     val sceneScore: Double,
     val planeX: Float = Float.NaN,
-    val planeY: Float = Float.NaN
+    val planeY: Float = Float.NaN,
+    val planeMotionScore: Double = 0.0
 )
 
 /**
@@ -29,6 +30,8 @@ class LiveScreenDetector {
     private var candidateSinceMs = 0L
     private var lastCandidateAtMs = 0L
     private var candidateHits = 0
+    private var lastPlaneAtMs = 0L
+    private var upRightHits = 0
 
     fun inspect(frame: Bitmap, nowMs: Long = SystemClock.elapsedRealtime()): LiveScreenState {
         val w = frame.width
@@ -64,6 +67,10 @@ class LiveScreenDetector {
         var bestX = Float.NaN
         var bestY = Float.NaN
         var bestAspect = 0.0
+        var bestSelectionScore = Double.NEGATIVE_INFINITY
+        val trackFresh = !lastPlaneX.isNaN() && lastPlaneAtMs > 0L &&
+            nowMs - lastPlaneAtMs in 1L..650L
+        val trackRadius = max(36.0, minOf(w, h) * 0.22)
         val maxComponentCount = max(160, redMask.size / 110)
         val componentLimit = if (w > h) maxComponentCount else 160
         val queue = IntArray(redMask.size)
@@ -114,21 +121,67 @@ class LiveScreenDetector {
             val cy = gy0 + (sumY / count * step).toFloat()
             val inFlightArea = cx in (w * 0.04f)..(w * 0.98f) &&
                 cy in (h * 0.08f)..(h * 0.56f)
-            if (compact && inFlightArea && count > bestCount) {
-                bestCount = count
-                bestX = cx
-                bestY = cy
-                bestAspect = aspect
+            if (compact && inFlightArea) {
+                // Prefer a red aircraft candidate that continues from the previous
+                // location. This reduces jumps to unrelated red buttons, logos and
+                // promotional artwork elsewhere on the screen.
+                val distance = if (trackFresh) {
+                    sqrt(
+                        (cx - lastPlaneX) * (cx - lastPlaneX) +
+                            (cy - lastPlaneY) * (cy - lastPlaneY)
+                    ).toDouble()
+                } else {
+                    0.0
+                }
+                val continuity = if (trackFresh) {
+                    (1.0 - distance / trackRadius).coerceIn(0.0, 1.0)
+                } else {
+                    0.0
+                }
+                val areaQuality = (count.toDouble() / 28.0).coerceIn(0.0, 1.0)
+                val selectionScore = if (trackFresh) {
+                    continuity * 0.78 + areaQuality * 0.22
+                } else {
+                    areaQuality
+                }
+                if (selectionScore > bestSelectionScore) {
+                    bestSelectionScore = selectionScore
+                    bestCount = count
+                    bestX = cx
+                    bestY = cy
+                    bestAspect = aspect
+                }
             }
         }
 
         if (!bestX.isNaN()) {
+            if (!lastPlaneX.isNaN() && lastPlaneAtMs > 0L &&
+                nowMs - lastPlaneAtMs in 1L..650L) {
+                val dx = bestX - lastPlaneX
+                val dy = bestY - lastPlaneY
+                val minimumForward = max(1.5f, w * 0.0015f)
+                val allowedBackstep = max(3.0f, w * 0.008f)
+                val directionallyConsistent = dx >= -allowedBackstep &&
+                    dy <= h * 0.008f &&
+                    (dx >= minimumForward || dy <= -h * 0.0015f)
+                if (directionallyConsistent) {
+                    upRightHits = (upRightHits + 1).coerceAtMost(5)
+                } else {
+                    upRightHits = max(0, upRightHits - 1)
+                }
+            } else {
+                upRightHits = 0
+            }
             lastPlaneX = bestX
             lastPlaneY = bestY
-        } else {
+            lastPlaneAtMs = nowMs
+        } else if (lastPlaneAtMs == 0L || nowMs - lastPlaneAtMs > 700L) {
             lastPlaneX = Float.NaN
             lastPlaneY = Float.NaN
+            lastPlaneAtMs = 0L
+            upRightHits = 0
         }
+        val planeMotionScore = (upRightHits / 4.0).coerceIn(0.0, 1.0)
 
         val central = centralAppearance(frame)
         val planeScore = if (bestCount > 0) (bestCount / 16.0).coerceIn(0.08, 1.0) else 0.0
@@ -162,7 +215,7 @@ class LiveScreenDetector {
 
         return LiveScreenState(
             live, planeScore, central, sceneScore,
-            bestX, bestY
+            bestX, bestY, planeMotionScore
         )
     }
 

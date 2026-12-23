@@ -34,7 +34,9 @@ class LiveScreenDetector {
         val step = max(2, minOf(w, h) / 240)
         val gx0 = (w * 0.04).toInt()
         val gx1 = (w * 0.96).toInt()
-        val gy0 = (h * 0.08).toInt()
+        // Portrait Aviator charts begin below the header. Exclude the red logo,
+        // notification badges and multiplier history row from aircraft components.
+        val gy0 = (h * if (w > h) 0.08 else 0.14).toInt()
         val gy1 = (h * 0.74).toInt()
         val cols = max(1, (gx1 - gx0 + step - 1) / step)
         val rows = max(1, (gy1 - gy0 + step - 1) / step)
@@ -155,7 +157,8 @@ class LiveScreenDetector {
         // occupies only a small portion of the central scan. Use a lower density
         // threshold there, but let the service require OCR confirmation on landscape.
         val centralThreshold = if (w > h) 0.008 else 0.07
-        val candidate = bestCount in 2..maxComponentCount &&
+        val componentLimit = if (w > h) maxComponentCount else 160
+        val candidate = bestCount in 2..componentLimit &&
             bestAspect in 0.35..4.8 &&
             central >= centralThreshold &&
             sceneScore >= 0.16

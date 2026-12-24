@@ -30,7 +30,11 @@ class ScreenMonitorService : Service() {
         const val EXTRA_STATEMENT="statement"
         const val EXTRA_ROUNDS="rounds"
         const val EXTRA_RED="red"
+        const val EXTRA_EVENT_ELAPSED_MS="event_elapsed_ms"
         const val ACTION_SHOW_OVERLAY="com.blvckson.flyawayindicator.SHOW_OVERLAY"
+        const val ACTION_DEBUG_HIDE_OVERLAY="com.blvckson.flyawayindicator.DEBUG_HIDE_OVERLAY"
+        const val ACTION_DEBUG_FRAME="com.blvckson.flyawayindicator.DEBUG_FRAME"
+        const val ACTION_DEBUG_OVERLAY_HIDDEN="com.blvckson.flyawayindicator.DEBUG_OVERLAY_HIDDEN"
     }
 
     private var projection: MediaProjection?=null
@@ -107,9 +111,8 @@ class ScreenMonitorService : Service() {
     private var indicatorNoLiveSinceMs=0L
     private var indicatorRoundStartedAtMs=0L
     private var indicatorBaselineStartedAtMs=0L
-    private var indicatorPreEvidenceSinceMs=0L
+    private val indicatorPreEvidenceContinuity = PreFlyEvidenceContinuity()
     private var indicatorPreScore=0.0
-    private var indicatorPreHold=0
     private var indicatorPreDetected=false
     private var indicatorFrames=0
     private var indicatorBaselineScore=0.0
@@ -139,6 +142,10 @@ class ScreenMonitorService : Service() {
         startForeground(7,notification())
         if(intent?.action==ACTION_SHOW_OVERLAY){
             if(overlayContainer==null) showOverlay()
+            return START_STICKY
+        }
+        if(intent?.action==ACTION_DEBUG_HIDE_OVERLAY){
+            main.post { hideDebugOverlay() }
             return START_STICKY
         }
         val code=intent?.getIntExtra("resultCode",-1) ?: -1
@@ -244,15 +251,15 @@ class ScreenMonitorService : Service() {
         val nowMs=frameNowMs
         if(!endConfirmed) indicatorEndLatched=false
         if(endConfirmed){
+            detector.reset()
             indicatorRoundActive=false
             indicatorLiveHits=0
             indicatorLiveSinceMs=0L
             indicatorNoLiveSinceMs=0L
             indicatorRoundStartedAtMs=0L
             indicatorBaselineStartedAtMs=0L
-            indicatorPreEvidenceSinceMs=0L
+            indicatorPreEvidenceContinuity.reset()
             indicatorPreScore=0.0
-            indicatorPreHold=0
             indicatorPreDetected=false
             indicatorFrames=0
             indicatorBaselineScore=0.0
@@ -266,25 +273,23 @@ class ScreenMonitorService : Service() {
             publish("WAITING FOR NEXT ROUND",false,
                 "Round-end marker detected. Indicator reset; waiting for fresh live-round evidence.")
         }else{
-            // OCR is a secondary live-screen confirmation path, not a mandatory
-            // gate: a weak/missed plane glyph must not prevent round recognition.
-            val textLive=textVerifier.isVerified() &&
-                state.multiplierVisualScore>=0.07 && state.sceneScore>=0.08
+            // Accept either a verified white multiplier in the chart or a
+            // continuous moving-aircraft track. OCR gets a grace window for brief
+            // misses; static red UI elements cannot arm a round by themselves.
             val landscapeLayout=w>h
-            val visualLive=if(landscapeLayout){
-                // Landscape captures include ads and casino lobby screens in the
-                // user's source clips. Require OCR to identify a live multiplier
-                // plus Aviator branding or betting controls before accepting one.
-                textVerifier.isVerified() && state.isLive &&
-                    state.sceneScore>=0.16 &&
-                    state.planeScore>=0.08 &&
-                    state.multiplierVisualScore>=0.008
-            }else{
-                (state.isLive &&
-                    state.sceneScore>=0.16 &&
-                    state.planeScore>=0.08 &&
-                    state.multiplierVisualScore>=0.07) || textLive
-            }
+            val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
+            val textLive=textVerifier.isVerified() &&
+                state.multiplierVisualScore>=chartAppearanceFloor &&
+                state.sceneScore>=0.08
+            // OCR is the strongest round-start anchor, but it can miss fast rounds.
+            // The fallback therefore requires a continuous upward/right aircraft
+            // track, not merely a red component or a changing promotional graphic.
+            val movingAircraftLive=state.isLive &&
+                state.sceneScore>=0.16 &&
+                state.planeScore>=0.08 &&
+                state.multiplierVisualScore>=chartAppearanceFloor &&
+                state.planeMotionScore>=0.35
+            val visualLive=textLive || movingAircraftLive
 
             if(visualLive){
                 indicatorLiveHits=(indicatorLiveHits+1).coerceAtMost(8)
@@ -299,9 +304,8 @@ class ScreenMonitorService : Service() {
                     indicatorBaselineStartedAtMs=nowMs
                     indicatorLiveSinceMs=0L
                     indicatorNoLiveSinceMs=0L
-                    indicatorPreEvidenceSinceMs=0L
+                    indicatorPreEvidenceContinuity.reset()
                     indicatorPreScore=0.0
-                    indicatorPreHold=0
                     indicatorPreDetected=false
                     indicatorFrames=0
                     indicatorBaselineScore=0.0
@@ -323,7 +327,9 @@ class ScreenMonitorService : Service() {
                     // the central scene has become static, and OCR no longer confirms
                     // the live game. Temporary plane-detection gaps do not end a round.
                     val definitelyGone=!planePresent &&
-                        central<0.035 &&
+                        central<0.045 &&
+                        state.sceneScore<0.10 &&
+                        state.planeMotionScore<0.10 &&
                         !textVerifier.isVerified()
                     if(definitelyGone){
                         if(indicatorNoLiveSinceMs==0L) indicatorNoLiveSinceMs=nowMs
@@ -345,13 +351,13 @@ class ScreenMonitorService : Service() {
                 state.planeScore.coerceIn(0.0,1.0)*0.18+
                 lastMove.coerceIn(0.0,1.0)*0.22).coerceIn(0.0,1.0)
 
-            // Collect a one-second opening baseline. This is identical in duration
-            // whether the phone captures 8, 30 or 60 frames per second.
-            if(nowMs-indicatorBaselineStartedAtMs<=1000L){
+            // Collect a short, elapsed-time opening baseline. A full second delayed
+            // warning eligibility in the shortest completed rounds.
+            if(nowMs-indicatorBaselineStartedAtMs<=650L){
                 indicatorBaseline.addLast(candidate)
                 indicatorBaselineScore=indicatorBaseline.average()
             }
-            val baselineReady=nowMs-indicatorBaselineStartedAtMs>=1000L &&
+            val baselineReady=nowMs-indicatorBaselineStartedAtMs>=650L &&
                 indicatorBaseline.isNotEmpty()
             val aboveRoundBaseline=baselineReady &&
                 candidate>=max(0.18,indicatorBaselineScore*1.10) &&
@@ -368,56 +374,69 @@ class ScreenMonitorService : Service() {
                 baselineRise>=0.055 &&
                 candidate>=max(0.25,indicatorBaselineScore*1.40)
 
-            // In wide layouts the aircraft travels almost to the right edge before
-            // flying away. Require an upper-right endpoint, not merely x >= 78%.
+            // The trajectory endpoint is layout-aware. Portrait Aviator charts
+            // place the aircraft inside a narrower upper-right flight region.
+            val portraitLayout=h>w
             val lateFlightRegion=planePresent && (
-                (state.planeX>=w*0.90f && state.planeY<=h*0.38f) ||
-                (state.planeY<=h*0.16f && state.planeX>=w*0.55f)
+                (state.planeX>=w*(if(portraitLayout) 0.82f else 0.90f) &&
+                    state.planeY<=h*(if(portraitLayout) 0.42f else 0.38f)) ||
+                (state.planeY<=h*(if(portraitLayout) 0.18f else 0.16f) &&
+                    state.planeX>=w*0.55f)
             )
-            val upRightEvidence=lastPlaneDx>0f && lastPlaneDy<0f && lastMove>=0.05
-            // A short-round fallback still needs a strong, corroborated visual change
-            // sustained beyond the opening baseline; it cannot fire on four frames.
+            // Direction is now part of the warning gate. Previously this signal was
+            // calculated but never used, allowing stationary red shapes to qualify.
+            val upRightEvidence=lastPlaneDx>=w*0.001f &&
+                lastPlaneDy<=h*0.003f &&
+                lastMove>=0.045 &&
+                state.planeMotionScore>=0.35
             val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
             val shortFlightRegion=planePresent &&
-                state.planeX>=w*0.45f && state.planeY<=h*0.45f
-            val strongShortRoundSignal=roundElapsedMs>=1200L &&
-                indicatorTrend>=0.90 &&
-                candidate>=0.74 &&
+                state.planeX>=w*0.56f && state.planeY<=h*0.46f
+            val strongShortRoundSignal=roundElapsedMs>=900L &&
+                indicatorTrend>=0.78 &&
+                candidate>=0.62 &&
                 evidenceCount>=3 && pairedEvidence &&
-                shortFlightRegion && central>=0.14 && movementEvidence
+                shortFlightRegion && central>=0.12 &&
+                movementEvidence && upRightEvidence
 
-            val preEvidence=strongVisualSurge &&
+            val terminalMotionSurge=lateFlightRegion && upRightEvidence &&
+                indicatorTrend>=0.45 &&
+                indicatorPreScore>=0.24 &&
+                evidenceCount>=2 && pairedEvidence
+
+            val preEvidence=(strongVisualSurge &&
                 indicatorPreScore>=0.26 &&
                 evidenceCount>=3 && pairedEvidence &&
-                (lateFlightRegion || strongShortRoundSignal)
+                lateFlightRegion && upRightEvidence) ||
+                strongShortRoundSignal || terminalMotionSurge
 
             if(preEvidence){
                 indicatorRoundHadActivity=true
-                indicatorPreHold=(indicatorPreHold+1).coerceAtMost(7)
-                if(indicatorPreEvidenceSinceMs==0L) indicatorPreEvidenceSinceMs=nowMs
-                // A very sharp, multi-signal change can be the only visible cue in
-                // rounds that end before the aircraft reaches the upper-right region.
-                if(strongShortRoundSignal || nowMs-indicatorPreEvidenceSinceMs>=450L){
-                    indicatorPreDetected=true
-                }
-            }else{
-                indicatorPreHold=max(0,indicatorPreHold-1)
-                indicatorPreEvidenceSinceMs=0L
+            }
+            // Preserve the warning-confirmation window across brief aircraft/OCR
+            // dropouts. This does not weaken the evidence gate or allow one noisy
+            // frame to warn: confirmation still needs multiple positives over time.
+            if(indicatorPreEvidenceContinuity.observe(
+                    evidence=preEvidence,
+                    nowMs=nowMs,
+                    strongSignal=strongShortRoundSignal
+                )){
+                indicatorPreDetected=true
             }
 
             // Fallback only when there is sustained evidence that the game screen
             // has actually gone away. No frame-count reset can split one long round
             // or re-arm a second warning after a brief detector miss.
-            if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=2600L){
+            if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=1600L){
+                detector.reset()
                 indicatorRoundActive=false
                 indicatorLiveHits=0
                 indicatorLiveSinceMs=0L
                 indicatorNoLiveSinceMs=0L
                 indicatorRoundStartedAtMs=0L
                 indicatorBaselineStartedAtMs=0L
-                indicatorPreEvidenceSinceMs=0L
+                indicatorPreEvidenceContinuity.reset()
                 indicatorPreScore=0.0
-                indicatorPreHold=0
                 indicatorPreDetected=false
                 indicatorFrames=0
                 indicatorBaselineScore=0.0
@@ -490,6 +509,97 @@ class ScreenMonitorService : Service() {
             lastFrame?.recycle()
             lastFrame=Bitmap.createBitmap(frame)
             lastFrameAtMs=frameNowMs
+
+            // The debug replay activity records frame-level detector telemetry through
+            // ACTION_DEBUG_FRAME. The receiver was already implemented, but the service
+            // never emitted this event, leaving every replay report with zero samples.
+            // Keep this instrumentation debug-only so production capture is unaffected.
+            if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                val debugChartFloor = if (w > h) 0.008 else 0.07
+                val debugTextLive = textVerifier.isVerified() &&
+                    state.multiplierVisualScore >= debugChartFloor && state.sceneScore >= 0.08
+                val debugMovingAircraftLive = state.isLive &&
+                    state.sceneScore >= 0.16 &&
+                    state.planeScore >= 0.08 &&
+                    state.multiplierVisualScore >= debugChartFloor &&
+                    state.planeMotionScore >= 0.35
+                val debugVisualLive = !endConfirmed && (debugTextLive || debugMovingAircraftLive)
+                val debugTrend = changeTrend(indicatorChanges, frameNowMs)
+                val debugCandidate = (debugTrend * 0.36 + central * 0.24 +
+                    state.planeScore.coerceIn(0.0, 1.0) * 0.18 +
+                    lastMove.coerceIn(0.0, 1.0) * 0.22).coerceIn(0.0, 1.0)
+                val debugBaselineReady = indicatorBaselineStartedAtMs > 0L &&
+                    frameNowMs - indicatorBaselineStartedAtMs >= 650L &&
+                    indicatorBaseline.isNotEmpty()
+                val debugElapsed = if (indicatorRoundActive && indicatorRoundStartedAtMs > 0L) {
+                    frameNowMs - indicatorRoundStartedAtMs
+                } else {
+                    0L
+                }
+                val debugIndependentSignals =
+                    (if (debugTrend >= 0.54) 1 else 0) +
+                    (if (central >= 0.08) 1 else 0) +
+                    (if (state.planeScore >= 0.08) 1 else 0) +
+                    (if (lastMove >= 0.07) 1 else 0)
+                val debugPhase = when {
+                    endConfirmed -> "END"
+                    indicatorPreDetected -> "PRE_FLY_AWAY"
+                    indicatorRoundActive -> "LIVE_ROUND"
+                    debugVisualLive -> "LIVE_CANDIDATE"
+                    else -> "WAITING"
+                }
+                sendBroadcast(
+                    Intent(ACTION_DEBUG_FRAME)
+                        .setPackage(packageName)
+                        .putExtra("debugFrameElapsedMs", frameNowMs)
+                        .putExtra("roundElapsedMs", debugElapsed)
+                        .putExtra("phase", debugPhase)
+                        .putExtra("visualLive", debugVisualLive)
+                        .putExtra("planePresent", planePresent)
+                        .putExtra("planeXNorm", if (planePresent) state.planeX / w else Float.NaN)
+                        .putExtra("planeYNorm", if (planePresent) state.planeY / h else Float.NaN)
+                        .putExtra("aircraftBehaviour", state.planeMotionScore)
+                        .putExtra("movement", lastMove)
+                        .putExtra("trend", debugTrend)
+                        .putExtra("central", central)
+                        .putExtra("multiplierSignal", state.multiplierVisualScore)
+                        .putExtra("endConfirmed", endConfirmed)
+                        .putExtra("detectorLive", state.isLive)
+                        .putExtra("visualLive", debugVisualLive)
+                        .putExtra("liveCandidate", debugVisualLive)
+                        .putExtra("liveStableHits", indicatorLiveHits)
+                        .putExtra("liveMissHits", indicatorNoLiveSinceMs.takeIf { it > 0L }?.let {
+                            ((frameNowMs - it) / 180L).toInt()
+                        } ?: 0)
+                        .putExtra("liveConfidence", state.sceneScore)
+                        .putExtra("identityConfirmed", textVerifier.isVerified())
+                        .putExtra("planeScore", state.planeScore)
+                        .putExtra("sceneScore", state.sceneScore)
+                        .putExtra("multiplierVisualScore", state.multiplierVisualScore)
+                        .putExtra("roundActive", indicatorRoundActive)
+                        .putExtra("indicatorFrames", indicatorFrames)
+                        .putExtra("baselineSamples", indicatorBaseline.size)
+                        .putExtra("flightProgress", if (planePresent) state.planeX.toDouble() / w else 0.0)
+                        .putExtra("baselineScore", indicatorBaselineScore)
+                        .putExtra("candidate", debugCandidate)
+                        .putExtra("independentSignals", debugIndependentSignals)
+                        .putExtra("preEvidence", indicatorPreDetected)
+                        .putExtra("preHold", preHold)
+                        .putExtra("warningScoringActive", indicatorRoundActive)
+                        .putExtra("warningPathReady", indicatorRoundActive && debugBaselineReady)
+                        .putExtra("trendCheck", debugTrend >= 0.54)
+                        .putExtra("baselineRiseCheck", debugBaselineReady &&
+                            debugCandidate - indicatorBaselineScore >= 0.015)
+                        .putExtra("candidateScoreCheck", debugCandidate >= 0.18)
+                        .putExtra("smoothedScoreCheck", indicatorPreScore >= 0.24)
+                        .putExtra("corroborationCheck", debugIndependentSignals >= 2)
+                        .putExtra("sustainedCheck", indicatorPreDetected)
+                        .putExtra("requiredConfirmations", 2)
+                        .putExtra("smoothedPreScore", indicatorPreScore)
+                        .putExtra("baselineRise", debugCandidate - indicatorBaselineScore)
+                        .putExtra("processedFrames", indicatorFrames.toLong())
+                )
+            }
         }
     }
 
@@ -641,7 +751,12 @@ class ScreenMonitorService : Service() {
             overlay?.setTextColor(0xFFFFFFFF.toInt())
             overlay?.setBackgroundColor(when { pre -> 0xFFE53935.toInt(); indicatorRoundActive || recording -> 0xFF2E7D32.toInt(); else -> 0xE6202124.toInt() })
         }
-        sendBroadcast(Intent(ACTION_STATUS).putExtra(EXTRA_STATUS,status).putExtra(EXTRA_STATEMENT,statement).putExtra(EXTRA_RED,pre).putExtra(EXTRA_ROUNDS,store.all().size))
+        sendBroadcast(Intent(ACTION_STATUS)
+            .putExtra(EXTRA_STATUS,status)
+            .putExtra(EXTRA_STATEMENT,statement)
+            .putExtra(EXTRA_RED,pre)
+            .putExtra(EXTRA_ROUNDS,store.all().size)
+            .putExtra(EXTRA_EVENT_ELAPSED_MS,SystemClock.elapsedRealtime()))
     }
 
     private fun buildOverlayText(status:String,pre:Boolean):String {
@@ -667,6 +782,16 @@ class ScreenMonitorService : Service() {
             preview?.setImageBitmap(copy)
             if(old!==copy)old?.recycle()
         }
+    }
+
+    private fun hideDebugOverlay(){
+        try { overlayContainer?.let { wm?.removeView(it) } } catch (_:Throwable) {}
+        overlayContainer=null
+        overlay=null
+        preview=null
+        try { previewBitmap?.recycle() } catch (_:Throwable) {}
+        previewBitmap=null
+        sendBroadcast(Intent(ACTION_DEBUG_OVERLAY_HIDDEN).setPackage(packageName))
     }
 
     private fun showOverlay(){

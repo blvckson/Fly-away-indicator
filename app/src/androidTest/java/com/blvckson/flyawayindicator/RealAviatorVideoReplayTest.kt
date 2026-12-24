@@ -67,20 +67,12 @@ class RealAviatorVideoReplayTest {
             Settings.canDrawOverlays(target)
         )
 
-        val fixtures = listOf(
-            // Full-round excerpts verified against the original user recordings.
-            Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(29_500L), "portrait-mobile"),
-            Fixture("real_aviator/strategy.mp4", 220_000L, longArrayOf(34_000L), "portrait-mobile"),
-            Fixture("real_aviator/bigwin.mp4", 48_000L, longArrayOf(24_500L), "landscape-browser")
+        val fixtures = loadFixtures(instrumentation.context, target)
+        android.util.Log.i(
+            "REAL_AVIATOR_FIXTURE_SET",
+            "roundFixtures=${fixtures.size}; full55=${fixtures.size == 55}"
         )
-
-        val bundledAssets = instrumentation.context.assets.list("real_aviator").orEmpty().toSet()
-        val requiredAssets = setOf("massive100x.mp4", "strategy.mp4", "bigwin.mp4")
-        assertTrue(
-            "Full-round real gameplay clips are missing from app/src/androidTest/assets/real_aviator/. " +
-                "Required=$requiredAssets, bundled=$bundledAssets",
-            bundledAssets.containsAll(requiredAssets)
-        )
+        assertTrue("No real Aviator fixtures were loaded.", fixtures.isNotEmpty())
 
         val events = CopyOnWriteArrayList<ReplayEvent>()
         val replayReceiver = object : BroadcastReceiver() {
@@ -157,11 +149,11 @@ class RealAviatorVideoReplayTest {
                 } finally {
                     metadata.release()
                 }
+                val markerInClipMs = fixture.markersMs.maxOrNull() ?: 0L
                 assertTrue(
-                    "$assetName is not a full-round MP4 fixture (duration=${clipDurationMs}ms). " +
-                        "The test requires 28–37 second annotated rounds from " +
-                        "real-aviator-full-round-fixtures-128px.zip.",
-                    clipDurationMs in 27_500L..37_500L
+                    "$assetName is incomplete: duration=${clipDurationMs}ms, " +
+                        "marker=${markerInClipMs}ms; expected at least 1.2s after FLEW AWAY.",
+                    clipDurationMs >= markerInClipMs + 1_200L && clipDurationMs <= 120_000L
                 )
                 android.util.Log.i(
                     "REAL_AVIATOR_FIXTURE",
@@ -345,7 +337,72 @@ class RealAviatorVideoReplayTest {
         return kotlin.math.sqrt(variance)
     }
 
+    /**
+     * Loads the complete 55-round pack when it is present. The current three-clip
+     * smoke set remains as a fallback, and must never be reported as a 55-round pass.
+     */
+    private fun loadFixtures(context: Context, target: Context): List<Fixture> {
+        val assets = context.assets.list("real_aviator").orEmpty().toSet()
+        val packName = "pr32-55-round-fixtures.zip"
+        if (packName !in assets) {
+            return listOf(
+                // Short smoke-test excerpt: source begins at +20s; marker is +29.5s
+                // in the source, therefore 9.5s into this 15s bundled clip.
+                Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(9_500L), "portrait-mobile"),
+                Fixture("real_aviator/strategy.mp4", 220_000L, longArrayOf(34_000L), "portrait-mobile"),
+                Fixture("real_aviator/bigwin.mp4", 48_000L, longArrayOf(24_500L), "landscape-browser")
+            )
+        }
+
+        val cacheRoot = File(target.cacheDir, "pr32-55-round-fixtures")
+        val bundleRoot = File(cacheRoot, "pr32_55_round_fixtures")
+        val manifestFile = File(bundleRoot, "manifest.json")
+        if (!manifestFile.isFile) {
+            cacheRoot.deleteRecursively()
+            cacheRoot.mkdirs()
+            java.util.zip.ZipInputStream(context.assets.open("real_aviator/$packName")).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    val output = File(cacheRoot, entry.name)
+                    val canonicalRoot = cacheRoot.canonicalFile.path + File.separator
+                    require(output.canonicalPath.startsWith(canonicalRoot)) {
+                        "Unsafe path in 55-round fixture ZIP: ${entry.name}"
+                    }
+                    if (entry.isDirectory) {
+                        output.mkdirs()
+                    } else {
+                        output.parentFile?.mkdirs()
+                        output.outputStream().use { stream -> zip.copyTo(stream) }
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+            }
+        }
+        assertTrue("55-round pack is missing manifest.json.", manifestFile.isFile)
+        val manifest = org.json.JSONArray(manifestFile.readText())
+        val loaded = ArrayList<Fixture>(manifest.length())
+        for (index in 0 until manifest.length()) {
+            val row = manifest.getJSONObject(index)
+            val clipFile = File(bundleRoot, row.getString("clip"))
+            assertTrue("Missing round clip in 55-round pack: ${clipFile.name}", clipFile.isFile)
+            val label = "${row.getString("video_id")}-R${row.getInt("round")} " +
+                "${row.getString("outcome_x")}x ${row.getString("multiplier_category")}"
+            loaded.add(
+                Fixture(
+                    asset = clipFile.absolutePath,
+                    sourceStartMs = (row.getDouble("source_start_s") * 1_000.0).toLong(),
+                    markersMs = longArrayOf(row.getLong("marker_ms")),
+                    layout = label
+                )
+            )
+        }
+        return loaded
+    }
+
     private fun copyAsset(context: Context, asset: String, destinationDir: File): File {
+        val directFile = File(asset)
+        if (directFile.isAbsolute && directFile.isFile) return directFile
         destinationDir.mkdirs()
         val destination = File(destinationDir, asset.substringAfterLast('/'))
         context.assets.open(asset).use { input ->

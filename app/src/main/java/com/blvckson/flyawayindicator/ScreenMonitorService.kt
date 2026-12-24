@@ -509,6 +509,97 @@ class ScreenMonitorService : Service() {
             lastFrame?.recycle()
             lastFrame=Bitmap.createBitmap(frame)
             lastFrameAtMs=frameNowMs
+
+            // The debug replay activity records frame-level detector telemetry through
+            // ACTION_DEBUG_FRAME. The receiver was already implemented, but the service
+            // never emitted this event, leaving every replay report with zero samples.
+            // Keep this instrumentation debug-only so production capture is unaffected.
+            if (BuildConfig.DEBUG) {
+                val debugChartFloor = if (w > h) 0.008 else 0.07
+                val debugTextLive = textVerifier.isVerified() &&
+                    state.multiplierVisualScore >= debugChartFloor && state.sceneScore >= 0.08
+                val debugMovingAircraftLive = state.isLive &&
+                    state.sceneScore >= 0.16 &&
+                    state.planeScore >= 0.08 &&
+                    state.multiplierVisualScore >= debugChartFloor &&
+                    state.planeMotionScore >= 0.35
+                val debugVisualLive = !endConfirmed && (debugTextLive || debugMovingAircraftLive)
+                val debugTrend = changeTrend(indicatorChanges, frameNowMs)
+                val debugCandidate = (debugTrend * 0.36 + central * 0.24 +
+                    state.planeScore.coerceIn(0.0, 1.0) * 0.18 +
+                    lastMove.coerceIn(0.0, 1.0) * 0.22).coerceIn(0.0, 1.0)
+                val debugBaselineReady = indicatorBaselineStartedAtMs > 0L &&
+                    frameNowMs - indicatorBaselineStartedAtMs >= 650L &&
+                    indicatorBaseline.isNotEmpty()
+                val debugElapsed = if (indicatorRoundActive && indicatorRoundStartedAtMs > 0L) {
+                    frameNowMs - indicatorRoundStartedAtMs
+                } else {
+                    0L
+                }
+                val debugIndependentSignals =
+                    (if (debugTrend >= 0.54) 1 else 0) +
+                    (if (central >= 0.08) 1 else 0) +
+                    (if (state.planeScore >= 0.08) 1 else 0) +
+                    (if (lastMove >= 0.07) 1 else 0)
+                val debugPhase = when {
+                    endConfirmed -> "END"
+                    indicatorPreDetected -> "PRE_FLY_AWAY"
+                    indicatorRoundActive -> "LIVE_ROUND"
+                    debugVisualLive -> "LIVE_CANDIDATE"
+                    else -> "WAITING"
+                }
+                sendBroadcast(
+                    Intent(ACTION_DEBUG_FRAME)
+                        .setPackage(packageName)
+                        .putExtra("debugFrameElapsedMs", frameNowMs)
+                        .putExtra("roundElapsedMs", debugElapsed)
+                        .putExtra("phase", debugPhase)
+                        .putExtra("visualLive", debugVisualLive)
+                        .putExtra("planePresent", planePresent)
+                        .putExtra("planeXNorm", if (planePresent) state.planeX / w else Float.NaN)
+                        .putExtra("planeYNorm", if (planePresent) state.planeY / h else Float.NaN)
+                        .putExtra("aircraftBehaviour", state.planeMotionScore)
+                        .putExtra("movement", lastMove)
+                        .putExtra("trend", debugTrend)
+                        .putExtra("central", central)
+                        .putExtra("multiplierSignal", state.multiplierVisualScore)
+                        .putExtra("endConfirmed", endConfirmed)
+                        .putExtra("detectorLive", state.isLive)
+                        .putExtra("visualLive", debugVisualLive)
+                        .putExtra("liveCandidate", debugVisualLive)
+                        .putExtra("liveStableHits", indicatorLiveHits)
+                        .putExtra("liveMissHits", indicatorNoLiveSinceMs.takeIf { it > 0L }?.let {
+                            ((frameNowMs - it) / 180L).toInt()
+                        } ?: 0)
+                        .putExtra("liveConfidence", state.sceneScore)
+                        .putExtra("identityConfirmed", textVerifier.isVerified())
+                        .putExtra("planeScore", state.planeScore)
+                        .putExtra("sceneScore", state.sceneScore)
+                        .putExtra("multiplierVisualScore", state.multiplierVisualScore)
+                        .putExtra("roundActive", indicatorRoundActive)
+                        .putExtra("indicatorFrames", indicatorFrames)
+                        .putExtra("baselineSamples", indicatorBaseline.size)
+                        .putExtra("flightProgress", if (planePresent) state.planeX.toDouble() / w else 0.0)
+                        .putExtra("baselineScore", indicatorBaselineScore)
+                        .putExtra("candidate", debugCandidate)
+                        .putExtra("independentSignals", debugIndependentSignals)
+                        .putExtra("preEvidence", indicatorPreDetected)
+                        .putExtra("preHold", preHold)
+                        .putExtra("warningScoringActive", indicatorRoundActive)
+                        .putExtra("warningPathReady", indicatorRoundActive && debugBaselineReady)
+                        .putExtra("trendCheck", debugTrend >= 0.54)
+                        .putExtra("baselineRiseCheck", debugBaselineReady &&
+                            debugCandidate - indicatorBaselineScore >= 0.015)
+                        .putExtra("candidateScoreCheck", debugCandidate >= 0.18)
+                        .putExtra("smoothedScoreCheck", indicatorPreScore >= 0.24)
+                        .putExtra("corroborationCheck", debugIndependentSignals >= 2)
+                        .putExtra("sustainedCheck", indicatorPreDetected)
+                        .putExtra("requiredConfirmations", 2)
+                        .putExtra("smoothedPreScore", indicatorPreScore)
+                        .putExtra("baselineRise", debugCandidate - indicatorBaselineScore)
+                        .putExtra("processedFrames", indicatorFrames.toLong())
+                )
+            }
         }
     }
 

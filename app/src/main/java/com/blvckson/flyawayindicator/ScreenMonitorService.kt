@@ -514,7 +514,7 @@ class ScreenMonitorService : Service() {
             // ACTION_DEBUG_FRAME. The receiver was already implemented, but the service
             // never emitted this event, leaving every replay report with zero samples.
             // Keep this instrumentation debug-only so production capture is unaffected.
-            if (BuildConfig.DEBUG) {
+            if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
                 val debugChartFloor = if (w > h) 0.008 else 0.07
                 val debugTextLive = textVerifier.isVerified() &&
                     state.multiplierVisualScore >= debugChartFloor && state.sceneScore >= 0.08

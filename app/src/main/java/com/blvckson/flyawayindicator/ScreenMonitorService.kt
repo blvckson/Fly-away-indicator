@@ -30,7 +30,11 @@ class ScreenMonitorService : Service() {
         const val EXTRA_STATEMENT="statement"
         const val EXTRA_ROUNDS="rounds"
         const val EXTRA_RED="red"
+        const val EXTRA_EVENT_ELAPSED_MS="event_elapsed_ms"
         const val ACTION_SHOW_OVERLAY="com.blvckson.flyawayindicator.SHOW_OVERLAY"
+        const val ACTION_DEBUG_HIDE_OVERLAY="com.blvckson.flyawayindicator.DEBUG_HIDE_OVERLAY"
+        const val ACTION_DEBUG_FRAME="com.blvckson.flyawayindicator.DEBUG_FRAME"
+        const val ACTION_DEBUG_OVERLAY_HIDDEN="com.blvckson.flyawayindicator.DEBUG_OVERLAY_HIDDEN"
     }
 
     private var projection: MediaProjection?=null
@@ -138,6 +142,10 @@ class ScreenMonitorService : Service() {
         startForeground(7,notification())
         if(intent?.action==ACTION_SHOW_OVERLAY){
             if(overlayContainer==null) showOverlay()
+            return START_STICKY
+        }
+        if(intent?.action==ACTION_DEBUG_HIDE_OVERLAY){
+            main.post { hideDebugOverlay() }
             return START_STICKY
         }
         val code=intent?.getIntExtra("resultCode",-1) ?: -1
@@ -652,7 +660,12 @@ class ScreenMonitorService : Service() {
             overlay?.setTextColor(0xFFFFFFFF.toInt())
             overlay?.setBackgroundColor(when { pre -> 0xFFE53935.toInt(); indicatorRoundActive || recording -> 0xFF2E7D32.toInt(); else -> 0xE6202124.toInt() })
         }
-        sendBroadcast(Intent(ACTION_STATUS).putExtra(EXTRA_STATUS,status).putExtra(EXTRA_STATEMENT,statement).putExtra(EXTRA_RED,pre).putExtra(EXTRA_ROUNDS,store.all().size))
+        sendBroadcast(Intent(ACTION_STATUS)
+            .putExtra(EXTRA_STATUS,status)
+            .putExtra(EXTRA_STATEMENT,statement)
+            .putExtra(EXTRA_RED,pre)
+            .putExtra(EXTRA_ROUNDS,store.all().size)
+            .putExtra(EXTRA_EVENT_ELAPSED_MS,SystemClock.elapsedRealtime()))
     }
 
     private fun buildOverlayText(status:String,pre:Boolean):String {
@@ -678,6 +691,16 @@ class ScreenMonitorService : Service() {
             preview?.setImageBitmap(copy)
             if(old!==copy)old?.recycle()
         }
+    }
+
+    private fun hideDebugOverlay(){
+        try { overlayContainer?.let { wm?.removeView(it) } } catch (_:Throwable) {}
+        overlayContainer=null
+        overlay=null
+        preview=null
+        try { previewBitmap?.recycle() } catch (_:Throwable) {}
+        previewBitmap=null
+        sendBroadcast(Intent(ACTION_DEBUG_OVERLAY_HIDDEN).setPackage(packageName))
     }
 
     private fun showOverlay(){

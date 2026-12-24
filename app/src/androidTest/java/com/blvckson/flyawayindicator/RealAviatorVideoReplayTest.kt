@@ -63,10 +63,8 @@ class RealAviatorVideoReplayTest {
         // in the same instrumentation session. Do not re-run appops here: test-process
         // shell identity differs across Android 8.1 emulator images.
         assertTrue(
-            "Overlay permission missing for ${target.packageName}; sdk=${Build.VERSION.SDK_INT}, " +
-                "settingsCanDraw=${Settings.canDrawOverlays(target)}, " +
-                "appOpMode=${OverlayPermissionChecker.appOpMode(target)}",
-            OverlayPermissionChecker.canDraw(target)
+            "Overlay permission missing for ${target.packageName}; sdk=${Build.VERSION.SDK_INT}",
+            Settings.canDrawOverlays(target)
         )
 
         val fixtures = listOf(

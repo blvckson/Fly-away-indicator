@@ -345,12 +345,12 @@ class RealAviatorVideoReplayTest {
         val assets = context.assets.list("real_aviator").orEmpty().toSet()
         val packName = "pr32-55-round-fixtures.zip"
         if (packName !in assets) {
+            // Only one of the legacy smoke clips is a verified playable excerpt.
+            // The other two legacy files are truncated at 15 seconds while their
+            // old markers point beyond the clip. Keep this honest single-round smoke
+            // fallback; the full 55-round pack is required for full validation.
             return listOf(
-                // Short smoke-test excerpt: source begins at +20s; marker is +29.5s
-                // in the source, therefore 9.5s into this 15s bundled clip.
-                Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(9_500L), "portrait-mobile"),
-                Fixture("real_aviator/strategy.mp4", 220_000L, longArrayOf(34_000L), "portrait-mobile"),
-                Fixture("real_aviator/bigwin.mp4", 48_000L, longArrayOf(24_500L), "landscape-browser")
+                Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(9_500L), "portrait-mobile-smoke")
             )
         }
 

@@ -1,10 +1,13 @@
-Full-round Aviator emulator fixture inputs
+PR32 Android real-video replay fixtures
 
-These are continuous excerpts from the three original user-supplied gameplay recordings. Each clip contains a full flight through the first visible FLEW AWAY result marker. They are encoded for Android 8.1 emulator playback using H.264 Constrained Baseline, yuv420p, no audio, 128 px width and 5 fps.
+The currently committed smoke set contains three short excerpts. The massive100x.mp4 clip is 15 seconds long and starts at source +20.0s; its manually observed fly-away marker is +29.5s in the original recording, which is 9.5s into this excerpt. The test uses that relative marker.
 
-Source offsets and manually reviewed first visible FLEW AWAY positions:
-  massive100x.mp4  source +20.0s   marker +29.5s   duration 32.0s
-  strategy.mp4     source +220.0s  marker +34.0s   duration 36.9s
-  bigwin.mp4       source +48.0s   marker +24.5s   duration 28.0s
+Complete 55-round validation:
+- Add the generated ZIP at app/src/androidTest/assets/real_aviator/pr32-55-round-fixtures.zip.
+- The ZIP contains pr32_55_round_fixtures/manifest.json, manifest.csv, and 55 isolated round MP4 files.
+- The instrumentation test detects the ZIP and runs all 55 rounds; otherwise it runs only the three-round smoke set.
+- The full replay includes 10 rounds from video A, 4 from video B, and 41 from video C.
+- Acceptance per round: exactly one RED, 350–2,000 ms before the annotated FLEW AWAY marker, with no missed or duplicate RED events.
+- CI timeout is 45 minutes to accommodate the full sequential replay.
 
-The marker is the visible round-end label, not a predicted warning time. The replay must produce exactly one RED event 350–2,000 ms before each marker, with no extra RED events. A pass applies only to these three recordings and does not prove future-round prediction or guarantee cash-out timing.
+The 55-round fixture pack is generated from the original user-supplied recordings and is not yet committed as a binary because the available GitHub write connector accepts text files only. A smoke-test pass must not be described as a 55-round pass.

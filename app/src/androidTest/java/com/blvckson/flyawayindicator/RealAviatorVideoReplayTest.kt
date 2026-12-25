@@ -29,7 +29,7 @@ import org.junit.runner.RunWith
 
 /**
  * Runs actual user-supplied Aviator recordings through the real Android display-capture
- * path: VideoView -> displayed emulator frame -> MediaProjection/ImageReader ->
+ * path: TextureView/MediaPlayer -> displayed emulator frame -> MediaProjection/ImageReader ->
  * ScreenMonitorService -> existing OCR/visual detector.
  *
  * This test measures the current detector without changing its thresholds.

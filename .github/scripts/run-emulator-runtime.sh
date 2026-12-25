@@ -33,7 +33,8 @@ mkdir -p app/build/reports/real-aviator
 adb logcat -c || true
 set +e
 run_gradle_with_retry connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest
+  -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest \
+  -Pandroid.testInstrumentationRunnerArguments.realAviator.requireFull55=true
 test_result=$?
 set -e
 

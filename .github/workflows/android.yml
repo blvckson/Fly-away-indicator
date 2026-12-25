@@ -27,7 +27,7 @@ jobs:
         run: |
           set -o pipefail
           for attempt in 1 2 3 4; do
-            if gradle testDebugUnitTest assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
+            if gradle testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
               exit 0
             fi
             if ! grep -Eqi 'HTTP 429|status code 429|Too Many Requests' /tmp/gradle-build.log; then

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Fail fast unless the complete, uncorrupted 55-round replay pack is committed."""
+"""Validate the full 55-round replay pack, accepting one ZIP or four uploadable parts."""
 
 from collections import Counter
 import json
+import os
 from pathlib import Path
-import sys
+import tempfile
 import zipfile
 
-ARCHIVE = Path("app/src/androidTest/assets/real_aviator/pr32-55-round-fixtures.zip")
+ASSET_DIR = Path("app/src/androidTest/assets/real_aviator")
+ARCHIVE = ASSET_DIR / "pr32-55-round-fixtures.zip"
+PARTS_DIR = ASSET_DIR / "parts"
+PARTS = [PARTS_DIR / f"PR32_55_fixtures_part{index}_of4.zip" for index in range(1, 5)]
 ROOT = "pr32_55_round_fixtures/"
 EXPECTED_VIDEO_COUNTS = {"A": 10, "B": 4, "C": 41}
 MIN_CLIP_BYTES = 20_000
@@ -18,12 +22,58 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
-if not ARCHIVE.is_file() or ARCHIVE.stat().st_size == 0:
-    fail(
-        "FULL_55_FIXTURE_PACK_MISSING: add the complete 26.8 MB "
-        f"round fixture archive at {ARCHIVE.as_posix()}. "
-        "CI will not downgrade to the one-clip smoke test."
+def safe_archive_name(name: str) -> bool:
+    path = Path(name)
+    return (
+        bool(name)
+        and not name.startswith(("/", "\\"))
+        and "\\" not in name
+        and ".." not in path.parts
+        and not path.is_absolute()
     )
+
+
+def assemble_parts() -> None:
+    missing = [path.as_posix() for path in PARTS if not path.is_file() or path.stat().st_size == 0]
+    if missing:
+        fail(
+            "FULL_55_FIXTURE_PACK_MISSING: either add the complete archive at "
+            f"{ARCHIVE.as_posix()} or upload all four smaller ZIP parts to "
+            f"{PARTS_DIR.as_posix()}/. Missing: {', '.join(missing)}."
+        )
+
+    ASSET_DIR.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(prefix="pr32-fixtures-", suffix=".zip", dir=ASSET_DIR)
+    os.close(fd)
+    temporary_path = Path(temporary_name)
+    seen: set[str] = set()
+    try:
+        with zipfile.ZipFile(temporary_path, "w", allowZip64=True) as merged:
+            for part_path in PARTS:
+                try:
+                    with zipfile.ZipFile(part_path) as part:
+                        corrupt = part.testzip()
+                        if corrupt:
+                            fail(f"Fixture part {part_path.name} has a CRC failure at {corrupt}.")
+                        for info in part.infolist():
+                            name = info.filename
+                            if not safe_archive_name(name):
+                                fail(f"Unsafe path in {part_path.name}: {name!r}.")
+                            if name in seen:
+                                fail(f"Duplicate member across fixture parts: {name}.")
+                            seen.add(name)
+                            merged.writestr(name, part.read(info), compress_type=zipfile.ZIP_STORED)
+                except zipfile.BadZipFile:
+                    fail(f"Fixture part is not a valid ZIP: {part_path.as_posix()}.")
+        os.replace(temporary_path, ARCHIVE)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    print(f"Assembled four fixture ZIP parts into {ARCHIVE.as_posix()} ({ARCHIVE.stat().st_size} bytes).")
+
+
+if not ARCHIVE.is_file() or ARCHIVE.stat().st_size == 0:
+    assemble_parts()
 
 try:
     with zipfile.ZipFile(ARCHIVE) as bundle:
@@ -34,25 +84,41 @@ try:
             fail(f"Full-round fixture archive is missing {manifest_path}.")
 
         if not isinstance(manifest, list) or len(manifest) != 55:
-            fail(f"Expected 55 manifest rows; found {len(manifest) if isinstance(manifest, list) else 'invalid'}.")
+            count = len(manifest) if isinstance(manifest, list) else "invalid"
+            fail(f"Expected 55 manifest rows; found {count}.")
 
-        counts = Counter()
-        unique_rounds = set()
-        clip_paths = set()
+        counts: Counter[str] = Counter()
+        unique_rounds: set[tuple[str, int]] = set()
+        clip_paths: set[str] = set()
 
         for row in manifest:
+            if not isinstance(row, dict):
+                fail("Fixture manifest rows must be JSON objects.")
             video_id = str(row.get("video_id", ""))
-            round_number = int(row.get("round", -1))
+            try:
+                round_number = int(row.get("round", -1))
+                marker_ms = int(row.get("marker_ms", -1))
+                duration_ms = round(float(row.get("clip_duration_s", 0.0)) * 1000)
+            except (TypeError, ValueError):
+                fail(f"Invalid numeric annotation in manifest row: {row!r}.")
+
             key = (video_id, round_number)
+            if video_id not in EXPECTED_VIDEO_COUNTS or round_number < 1:
+                fail(f"Unknown video/round annotation: {video_id}-R{round_number}.")
             if key in unique_rounds:
                 fail(f"Duplicate round annotation in manifest: {video_id}-R{round_number}.")
             unique_rounds.add(key)
             counts[video_id] += 1
 
             relative = str(row.get("clip", ""))
-            archive_path = ROOT + relative
-            if not relative.startswith("rounds/") or ".." in Path(relative).parts:
+            relative_path = Path(relative)
+            if (
+                not relative.startswith("rounds/")
+                or not safe_archive_name(relative)
+                or relative_path.is_absolute()
+            ):
                 fail(f"Unsafe or unexpected round clip path: {relative!r}.")
+            archive_path = ROOT + relative
             if archive_path in clip_paths:
                 fail(f"Duplicate clip reference in manifest: {archive_path}.")
             clip_paths.add(archive_path)
@@ -66,9 +132,6 @@ try:
                     f"Fixture {archive_path} is only {info.file_size} bytes; "
                     f"minimum is {MIN_CLIP_BYTES}. A tiny/near-black clip is not valid evidence."
                 )
-
-            marker_ms = int(row.get("marker_ms", -1))
-            duration_ms = round(float(row.get("clip_duration_s", 0.0)) * 1000)
             if marker_ms < 0 or duration_ms < marker_ms + 1_200:
                 fail(
                     f"Invalid marker/duration for {video_id}-R{round_number}: "
@@ -94,7 +157,6 @@ try:
         bad_zip_member = bundle.testzip()
         if bad_zip_member:
             fail(f"Fixture archive CRC validation failed at {bad_zip_member}.")
-
 except zipfile.BadZipFile:
     fail(f"Fixture archive is not a valid ZIP: {ARCHIVE.as_posix()}.")
 

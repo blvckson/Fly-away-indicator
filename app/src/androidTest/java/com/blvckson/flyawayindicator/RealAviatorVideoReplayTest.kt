@@ -107,7 +107,8 @@ class RealAviatorVideoReplayTest {
         val reportsDir = File(target.filesDir, "test-reports/real-aviator").apply { mkdirs() }
         val summaryFile = File(reportsDir, "emulator-real-video-results.csv")
         val summary = StringBuilder(
-            "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,red_events,missed_markers,extra_red_events,visual_samples,raw_report\n"
+            "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,red_events,missed_markers," +
+                "extra_red_events,visual_samples,identity_samples,live_round_samples,scoring_samples,raw_report\n"
         )
 
         // Playback/telemetry alone is not a successful warning test: every
@@ -326,7 +327,7 @@ class RealAviatorVideoReplayTest {
                     resultRows.size == fixture.markersMs.size
                 )
 
-                                summary.append("\"$assetName\",")
+                                summary.append("\\\"$assetName\\\",")
                     .append(fixture.layout).append(',')
                     .append(fixture.sourceStartMs).append(',')
                     .append(clipDuration).append(',')
@@ -335,7 +336,10 @@ class RealAviatorVideoReplayTest {
                     .append(missedCount).append(',')
                     .append(extraCount).append(',')
                     .append(sampleCount).append(',')
-                    .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
+                    .append(identitySamples).append(',')
+                    .append(liveRoundSamples).append(',')
+                    .append(scoringSamples).append(',')
+                    .append("\\\"").append(reportFile.absolutePath.replace("\\\"", "\\\"\\\"")).append("\\\"\\n")
 
                 android.util.Log.i(
                     "REAL_AVIATOR_VIDEO_RESULT",
@@ -483,6 +487,7 @@ class RealAviatorVideoReplayTest {
         val loaded = ArrayList<Fixture>(manifest.length())
         val perVideoCounts = linkedMapOf<String, Int>()
         val seenRounds = mutableSetOf<String>()
+        val seenClips = mutableSetOf<String>()
         for (index in 0 until manifest.length()) {
             val row = manifest.getJSONObject(index)
             val videoId = row.getString("video_id")
@@ -490,7 +495,20 @@ class RealAviatorVideoReplayTest {
             val roundKey = "$videoId:$roundNumber"
             assertTrue("Duplicate round annotation in fixture manifest: $roundKey", seenRounds.add(roundKey))
             perVideoCounts[videoId] = (perVideoCounts[videoId] ?: 0) + 1
-            val clipFile = File(bundleRoot, row.getString("clip"))
+            val relativeClip = row.getString("clip")
+            assertTrue(
+                "Unexpected or unsafe clip path for $roundKey: $relativeClip",
+                relativeClip.startsWith("rounds/") &&
+                    !File(relativeClip).isAbsolute &&
+                    File(relativeClip).path.split(File.separatorChar).none { it == ".." }
+            )
+            assertTrue("Duplicate clip reference in fixture manifest: $relativeClip", seenClips.add(relativeClip))
+            val clipFile = File(bundleRoot, relativeClip)
+            val bundleRootPrefix = bundleRoot.canonicalFile.path + File.separator
+            assertTrue(
+                "Fixture path escapes the extracted archive root: $relativeClip",
+                clipFile.canonicalPath.startsWith(bundleRootPrefix)
+            )
             assertTrue("Missing round clip in 55-round pack: ${clipFile.name}", clipFile.isFile)
             assertTrue(
                 "Round fixture ${clipFile.name} is truncated (${clipFile.length()} bytes); " +
@@ -518,6 +536,9 @@ class RealAviatorVideoReplayTest {
             )
         }
         assertEquals("A fixture was lost while building the replay list.", manifest.length(), loaded.size)
+        if (requireFull55) {
+            assertEquals("The full manifest must reference 55 unique MP4 files.", 55, seenClips.size)
+        }
         return loaded
     }
 

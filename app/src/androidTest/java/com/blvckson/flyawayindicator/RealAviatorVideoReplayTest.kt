@@ -21,6 +21,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,7 +44,9 @@ class RealAviatorVideoReplayTest {
         val markersMs: LongArray,
         val layout: String,
         val minimumWarningLeadMs: Long = 350L,
-        val maximumWarningLeadMs: Long = 2_000L
+        val maximumWarningLeadMs: Long = 2_000L,
+        val videoId: String = "SMOKE",
+        val roundNumber: Int = 1
     )
 
     private data class ReplayEvent(
@@ -67,12 +70,22 @@ class RealAviatorVideoReplayTest {
             Settings.canDrawOverlays(target)
         )
 
-        val fixtures = loadFixtures(instrumentation.context, target)
+        val requireFull55 = InstrumentationRegistry.getArguments()
+            .getString("realAviator.requireFull55") == "true"
+        val fixtures = loadFixtures(instrumentation.context, target, requireFull55)
         android.util.Log.i(
             "REAL_AVIATOR_FIXTURE_SET",
-            "roundFixtures=${fixtures.size}; full55=${fixtures.size == 55}"
+            "roundFixtures=${fixtures.size}; full55=${fixtures.size == 55}; " +
+                "requiredFull55=$requireFull55"
         )
         assertTrue("No real Aviator fixtures were loaded.", fixtures.isNotEmpty())
+        if (requireFull55) {
+            assertEquals(
+                "Full 55-round acceptance was requested, but the fixture count is incomplete.",
+                55,
+                fixtures.size
+            )
+        }
 
         val events = CopyOnWriteArrayList<ReplayEvent>()
         val replayReceiver = object : BroadcastReceiver() {
@@ -142,14 +155,54 @@ class RealAviatorVideoReplayTest {
                     inputFile.length() >= 3_000L
                 )
                 val metadata = android.media.MediaMetadataRetriever()
+                val markerInClipMs = fixture.markersMs.maxOrNull() ?: 0L
+                var sourceWidth = 0
+                var sourceHeight = 0
+                var sourceFrameMean = 0.0
+                var sourceFrameSpread = 0.0
                 val clipDurationMs = try {
                     metadata.setDataSource(inputFile.absolutePath)
-                    metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull() ?: 0L
+                    val duration = metadata.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_DURATION
+                    )?.toLongOrNull() ?: 0L
+                    sourceWidth = metadata.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
+                    )?.toIntOrNull() ?: 0
+                    sourceHeight = metadata.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT
+                    )?.toIntOrNull() ?: 0
+                    assertTrue(
+                        "$assetName is too small to be a trustworthy replay fixture " +
+                            "(${inputFile.length()} bytes); the old CRF51 smoke clip is not valid evidence.",
+                        inputFile.length() >= 20_000L
+                    )
+                    assertTrue(
+                        "$assetName has an unsupported or missing video size: ${sourceWidth}x${sourceHeight}.",
+                        sourceWidth >= 320 && sourceHeight >= 320
+                    )
+                    val probeAtMs = (markerInClipMs - 800L).coerceAtLeast(0L)
+                    val sourceProbe = metadata.getFrameAtTime(
+                        probeAtMs * 1_000L,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST
+                    )
+                    assertNotNull(
+                        "$assetName could not decode a source frame ${probeAtMs}ms before FLEW AWAY.",
+                        sourceProbe
+                    )
+                    val decodedProbe = sourceProbe
+                        ?: throw AssertionError("$assetName returned a null decoded source frame.")
+                    sourceFrameMean = meanLuminance(decodedProbe)
+                    sourceFrameSpread = luminanceSpread(decodedProbe)
+                    decodedProbe.recycle()
+                    assertTrue(
+                        "$assetName source frame is visually blank/corrupt near the round end " +
+                            "(mean=$sourceFrameMean, spread=$sourceFrameSpread).",
+                        sourceFrameMean >= 0.035 && sourceFrameSpread >= 0.025
+                    )
+                    duration
                 } finally {
                     metadata.release()
                 }
-                val markerInClipMs = fixture.markersMs.maxOrNull() ?: 0L
                 assertTrue(
                     "$assetName is incomplete: duration=${clipDurationMs}ms, " +
                         "marker=${markerInClipMs}ms; expected at least 1.2s after FLEW AWAY.",
@@ -157,7 +210,10 @@ class RealAviatorVideoReplayTest {
                 )
                 android.util.Log.i(
                     "REAL_AVIATOR_FIXTURE",
-                    "name=$assetName bytes=${inputFile.length()} durationMs=$clipDurationMs"
+                    "name=$assetName videoId=${fixture.videoId} round=${fixture.roundNumber} " +
+                        "bytes=${inputFile.length()} size=${sourceWidth}x${sourceHeight} " +
+                        "durationMs=$clipDurationMs sourceFrameMean=$sourceFrameMean " +
+                        "sourceFrameSpread=$sourceFrameSpread"
                 )
                 val reportFile = File(reportsDir, assetName.removeSuffix(".mp4") + "-timing.csv")
                 reportFile.delete()
@@ -182,38 +238,57 @@ class RealAviatorVideoReplayTest {
                     reportsDir,
                     assetName.removeSuffix(".mp4") + "-visible-screen.png"
                 )
-                if (device.takeScreenshot(screenshotFile)) {
-                    val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
-                    if (visibleScreen != null) {
-                        val screenMean = meanLuminance(visibleScreen)
-                        val screenSpread = luminanceSpread(visibleScreen)
-                        android.util.Log.i(
-                            "REAL_AVIATOR_SCREENSHOT",
-                            "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
-                                "meanLuminance=$screenMean luminanceSpread=$screenSpread file=${screenshotFile.absolutePath}"
-                        )
-                        assertTrue(
-                            "$assetName screenshot is nearly uniform; the test video is not visibly rendered.",
-                            screenSpread >= 0.035
-                        )
-                        // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
-                        // what Android actually displayed without pulling app-private
-                        // screenshots from the emulator after instrumentation teardown.
-                        val thumbnail = Bitmap.createScaledBitmap(visibleScreen, 72, 128, true)
-                        val thumbnailBytes = ByteArrayOutputStream()
-                        thumbnail.compress(Bitmap.CompressFormat.JPEG, 45, thumbnailBytes)
-                        android.util.Log.i(
-                            "REAL_AVIATOR_SCREEN_THUMB",
-                            "name=$assetName base64=" +
-                                Base64.encodeToString(thumbnailBytes.toByteArray(), Base64.NO_WRAP)
-                        )
-                        thumbnail.recycle()
-                        visibleScreen.recycle()
-                    } else {
-                        android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "Screenshot file could not be decoded for $assetName")
-                    }
-                } else {
-                    android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "No screenshot saved for $assetName")
+                assertTrue(
+                    "$assetName Android emulator screenshot was not captured.",
+                    device.takeScreenshot(screenshotFile)
+                )
+                val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
+                    ?: throw AssertionError("$assetName emulator screenshot could not be decoded.")
+                try {
+                    val screenMean = meanLuminance(visibleScreen)
+                    val screenSpread = luminanceSpread(visibleScreen)
+                    val viewportTop = if (sourceWidth > sourceHeight) 0.32 else 0.08
+                    val viewportBottom = if (sourceWidth > sourceHeight) 0.68 else 0.72
+                    val topPx = (visibleScreen.height * viewportTop).toInt()
+                        .coerceIn(0, visibleScreen.height - 1)
+                    val bottomPx = (visibleScreen.height * viewportBottom).toInt()
+                        .coerceIn(topPx + 1, visibleScreen.height)
+                    val gameViewport = Bitmap.createBitmap(
+                        visibleScreen,
+                        0,
+                        topPx,
+                        visibleScreen.width,
+                        bottomPx - topPx
+                    )
+                    val gameMean = meanLuminance(gameViewport)
+                    val gameSpread = luminanceSpread(gameViewport)
+                    gameViewport.recycle()
+                    android.util.Log.i(
+                        "REAL_AVIATOR_SCREENSHOT",
+                        "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
+                            "screenMean=$screenMean screenSpread=$screenSpread " +
+                            "gameViewportMean=$gameMean gameViewportSpread=$gameSpread " +
+                            "file=${screenshotFile.absolutePath}"
+                    )
+                    assertTrue(
+                        "$assetName game viewport is blank; playback controls alone must not satisfy " +
+                            "the visible-video check (mean=$gameMean, spread=$gameSpread).",
+                        gameMean >= 0.035 && gameSpread >= 0.025
+                    )
+                    // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
+                    // what Android actually displayed without pulling app-private
+                    // screenshots from the emulator after instrumentation teardown.
+                    val thumbnail = Bitmap.createScaledBitmap(visibleScreen, 72, 128, true)
+                    val thumbnailBytes = ByteArrayOutputStream()
+                    thumbnail.compress(Bitmap.CompressFormat.JPEG, 45, thumbnailBytes)
+                    android.util.Log.i(
+                        "REAL_AVIATOR_SCREEN_THUMB",
+                        "name=$assetName base64=" +
+                            Base64.encodeToString(thumbnailBytes.toByteArray(), Base64.NO_WRAP)
+                    )
+                    thumbnail.recycle()
+                } finally {
+                    visibleScreen.recycle()
                 }
 
                 val completed = waitForEvent(events, eventStartIndex, assetName, "COMPLETED", clipDuration + 45_000L)
@@ -341,16 +416,33 @@ class RealAviatorVideoReplayTest {
      * Loads the complete 55-round pack when it is present. The current three-clip
      * smoke set remains as a fallback, and must never be reported as a 55-round pass.
      */
-    private fun loadFixtures(context: Context, target: Context): List<Fixture> {
+    private fun loadFixtures(
+        context: Context,
+        target: Context,
+        requireFull55: Boolean
+    ): List<Fixture> {
         val assets = context.assets.list("real_aviator").orEmpty().toSet()
         val packName = "pr32-55-round-fixtures.zip"
         if (packName !in assets) {
+            assertTrue(
+                "FULL_55_FIXTURE_PACK_MISSING: CI acceptance requires " +
+                    "app/src/androidTest/assets/real_aviator/$packName. " +
+                    "A one-clip smoke run must not be counted as the 55-round result.",
+                !requireFull55
+            )
             // Only one of the legacy smoke clips is a verified playable excerpt.
             // The other two legacy files are truncated at 15 seconds while their
             // old markers point beyond the clip. Keep this honest single-round smoke
             // fallback; the full 55-round pack is required for full validation.
             return listOf(
-                Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(9_500L), "portrait-mobile-smoke")
+                Fixture(
+                    "real_aviator/massive100x.mp4",
+                    20_000L,
+                    longArrayOf(9_500L),
+                    "portrait-mobile-smoke",
+                    videoId = "SMOKE",
+                    roundNumber = 1
+                )
             )
         }
 
@@ -381,22 +473,51 @@ class RealAviatorVideoReplayTest {
         }
         assertTrue("55-round pack is missing manifest.json.", manifestFile.isFile)
         val manifest = org.json.JSONArray(manifestFile.readText())
+        if (requireFull55) {
+            assertEquals(
+                "The full fixture manifest must contain exactly 55 completed rounds.",
+                55,
+                manifest.length()
+            )
+        }
         val loaded = ArrayList<Fixture>(manifest.length())
+        val perVideoCounts = linkedMapOf<String, Int>()
+        val seenRounds = mutableSetOf<String>()
         for (index in 0 until manifest.length()) {
             val row = manifest.getJSONObject(index)
+            val videoId = row.getString("video_id")
+            val roundNumber = row.getInt("round")
+            val roundKey = "$videoId:$roundNumber"
+            assertTrue("Duplicate round annotation in fixture manifest: $roundKey", seenRounds.add(roundKey))
+            perVideoCounts[videoId] = (perVideoCounts[videoId] ?: 0) + 1
             val clipFile = File(bundleRoot, row.getString("clip"))
             assertTrue("Missing round clip in 55-round pack: ${clipFile.name}", clipFile.isFile)
-            val label = "${row.getString("video_id")}-R${row.getInt("round")} " +
+            assertTrue(
+                "Round fixture ${clipFile.name} is truncated (${clipFile.length()} bytes); " +
+                    "each replay clip must preserve the actual recorded chart frames.",
+                clipFile.length() >= 20_000L
+            )
+            val label = "$videoId-R$roundNumber " +
                 "${row.getString("outcome_x")}x ${row.getString("multiplier_category")}"
             loaded.add(
                 Fixture(
                     asset = clipFile.absolutePath,
                     sourceStartMs = (row.getDouble("source_start_s") * 1_000.0).toLong(),
                     markersMs = longArrayOf(row.getLong("marker_ms")),
-                    layout = label
+                    layout = label,
+                    videoId = videoId,
+                    roundNumber = roundNumber
                 )
             )
         }
+        if (requireFull55) {
+            assertEquals(
+                "The full fixture pack must contain A=10, B=4 and C=41 completed rounds.",
+                linkedMapOf("A" to 10, "B" to 4, "C" to 41),
+                perVideoCounts
+            )
+        }
+        assertEquals("A fixture was lost while building the replay list.", manifest.length(), loaded.size)
         return loaded
     }
 

@@ -340,6 +340,20 @@ class ScreenMonitorService : Service() {
             }
         }
 
+        // Diagnostic flags report the current gate separately from the one-per-round
+        // warning latch. These values are emitted only by debug builds.
+        var diagnosticPreEvidence = false
+        var diagnosticStrongVisualSurge = false
+        var diagnosticStrongShortRoundSignal = false
+        var diagnosticTerminalMotionSurge = false
+        var diagnosticLateFlightRegion = false
+        var diagnosticUpRightEvidence = false
+        var diagnosticBaselineReady = false
+        var diagnosticAboveRoundBaseline = false
+        var diagnosticEvidenceCount = 0
+        var diagnosticPairedEvidence = false
+        var diagnosticRoundElapsedMs = 0L
+
         if(indicatorRoundActive && indicatorMetricSample){
             indicatorFrames++
             val indicatorTrend=changeTrend(indicatorChanges,nowMs)
@@ -373,6 +387,9 @@ class ScreenMonitorService : Service() {
                 aboveRoundBaseline &&
                 baselineRise>=0.055 &&
                 candidate>=max(0.25,indicatorBaselineScore*1.40)
+            diagnosticStrongVisualSurge = strongVisualSurge
+            diagnosticBaselineReady = baselineReady
+            diagnosticAboveRoundBaseline = aboveRoundBaseline
 
             // The trajectory endpoint is layout-aware. Portrait Aviator charts
             // place the aircraft inside a narrower upper-right flight region.
@@ -383,13 +400,16 @@ class ScreenMonitorService : Service() {
                 (state.planeY<=h*(if(portraitLayout) 0.18f else 0.16f) &&
                     state.planeX>=w*0.55f)
             )
+            diagnosticLateFlightRegion = lateFlightRegion
             // Direction is now part of the warning gate. Previously this signal was
             // calculated but never used, allowing stationary red shapes to qualify.
             val upRightEvidence=lastPlaneDx>=w*0.001f &&
                 lastPlaneDy<=h*0.003f &&
                 lastMove>=0.045 &&
                 state.planeMotionScore>=0.35
+            diagnosticUpRightEvidence = upRightEvidence
             val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
+            diagnosticRoundElapsedMs = roundElapsedMs
             val shortFlightRegion=planePresent &&
                 state.planeX>=w*0.56f && state.planeY<=h*0.46f
             val strongShortRoundSignal=roundElapsedMs>=900L &&
@@ -398,17 +418,22 @@ class ScreenMonitorService : Service() {
                 evidenceCount>=3 && pairedEvidence &&
                 shortFlightRegion && central>=0.12 &&
                 movementEvidence && upRightEvidence
+            diagnosticStrongShortRoundSignal = strongShortRoundSignal
 
             val terminalMotionSurge=lateFlightRegion && upRightEvidence &&
                 indicatorTrend>=0.45 &&
                 indicatorPreScore>=0.24 &&
                 evidenceCount>=2 && pairedEvidence
+            diagnosticTerminalMotionSurge = terminalMotionSurge
+            diagnosticEvidenceCount = evidenceCount
+            diagnosticPairedEvidence = pairedEvidence
 
             val preEvidence=(strongVisualSurge &&
                 indicatorPreScore>=0.26 &&
                 evidenceCount>=3 && pairedEvidence &&
                 lateFlightRegion && upRightEvidence) ||
                 strongShortRoundSignal || terminalMotionSurge
+            diagnosticPreEvidence = preEvidence
 
             if(preEvidence){
                 indicatorRoundHadActivity=true
@@ -583,7 +608,19 @@ class ScreenMonitorService : Service() {
                         .putExtra("baselineScore", indicatorBaselineScore)
                         .putExtra("candidate", debugCandidate)
                         .putExtra("independentSignals", debugIndependentSignals)
-                        .putExtra("preEvidence", indicatorPreDetected)
+                        // The current raw gate and the latched RED state are separate.
+                        .putExtra("preEvidence", diagnosticPreEvidence)
+                        .putExtra("warningLatched", indicatorPreDetected)
+                        .putExtra("strongVisualSurge", diagnosticStrongVisualSurge)
+                        .putExtra("strongShortRoundSignal", diagnosticStrongShortRoundSignal)
+                        .putExtra("terminalMotionSurge", diagnosticTerminalMotionSurge)
+                        .putExtra("lateFlightRegion", diagnosticLateFlightRegion)
+                        .putExtra("upRightEvidence", diagnosticUpRightEvidence)
+                        .putExtra("baselineReady", diagnosticBaselineReady)
+                        .putExtra("aboveRoundBaseline", diagnosticAboveRoundBaseline)
+                        .putExtra("evidenceCount", diagnosticEvidenceCount)
+                        .putExtra("pairedEvidence", diagnosticPairedEvidence)
+                        .putExtra("gateRoundElapsedMs", diagnosticRoundElapsedMs)
                         .putExtra("preHold", preHold)
                         .putExtra("warningScoringActive", indicatorRoundActive)
                         .putExtra("warningPathReady", indicatorRoundActive && debugBaselineReady)

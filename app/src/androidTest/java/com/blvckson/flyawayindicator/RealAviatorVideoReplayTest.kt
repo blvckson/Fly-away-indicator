@@ -327,7 +327,7 @@ class RealAviatorVideoReplayTest {
                     resultRows.size == fixture.markersMs.size
                 )
 
-                                summary.append("\\\"$assetName\\\",")
+                                summary.append("\"$assetName\",")
                     .append(fixture.layout).append(',')
                     .append(fixture.sourceStartMs).append(',')
                     .append(clipDuration).append(',')
@@ -339,7 +339,7 @@ class RealAviatorVideoReplayTest {
                     .append(identitySamples).append(',')
                     .append(liveRoundSamples).append(',')
                     .append(scoringSamples).append(',')
-                    .append("\\\"").append(reportFile.absolutePath.replace("\\\"", "\\\"\\\"")).append("\\\"\\n")
+                    .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
 
                 android.util.Log.i(
                     "REAL_AVIATOR_VIDEO_RESULT",

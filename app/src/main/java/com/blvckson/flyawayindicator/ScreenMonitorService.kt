@@ -106,6 +106,7 @@ class ScreenMonitorService : Service() {
     private val indicatorChanges=ArrayDeque<Pair<Long,Double>>()
     private val indicatorBaseline=ArrayDeque<Double>()
     private var indicatorRoundActive=false
+    private var indicatorRoundArmSource="none"
     private var indicatorLiveHits=0
     private var indicatorLiveSinceMs=0L
     private var indicatorNoLiveSinceMs=0L
@@ -253,6 +254,7 @@ class ScreenMonitorService : Service() {
         if(endConfirmed){
             detector.reset()
             indicatorRoundActive=false
+            indicatorRoundArmSource="none"
             indicatorLiveHits=0
             indicatorLiveSinceMs=0L
             indicatorNoLiveSinceMs=0L
@@ -276,14 +278,15 @@ class ScreenMonitorService : Service() {
             // Accept either a verified white multiplier in the chart or a
             // continuous moving-aircraft track. OCR gets a grace window for brief
             // misses; static red UI elements cannot arm a round by themselves.
+            // AviatorTextVerifier has already required a white multiplier-shaped
+            // text line in the active chart region. Do not gate that independent OCR
+            // confirmation again on the red-plane/scene detector: those are the exact
+            // signals that can be absent in very short rounds and in some layouts.
+            val textLive=textVerifier.isVerified()
+            // When OCR is temporarily unavailable, retain the stricter fallback:
+            // a mature, continuous track of an actually moving aircraft plus chart scene.
             val landscapeLayout=w>h
             val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
-            val textLive=textVerifier.isVerified() &&
-                state.multiplierVisualScore>=chartAppearanceFloor &&
-                state.sceneScore>=0.08
-            // OCR is the strongest round-start anchor, but it can miss fast rounds.
-            // The fallback therefore requires a continuous upward/right aircraft
-            // track, not merely a red component or a changing promotional graphic.
             val movingAircraftLive=state.isLive &&
                 state.sceneScore>=0.16 &&
                 state.planeScore>=0.08 &&
@@ -296,8 +299,17 @@ class ScreenMonitorService : Service() {
                 indicatorNoLiveSinceMs=0L
                 if(indicatorLiveSinceMs==0L) indicatorLiveSinceMs=nowMs
 
-                if(!indicatorRoundActive && nowMs>=indicatorEndCooldownUntil &&
-                    indicatorLiveHits>=2 && nowMs-indicatorLiveSinceMs>=400L){
+                val shouldArmRound=IndicatorRoundArmingPolicy.shouldArm(
+                    verifiedChartMultiplier=textLive,
+                    movingAircraftLive=movingAircraftLive,
+                    stableMovingSamples=indicatorLiveHits,
+                    movingCandidateSinceMs=indicatorLiveSinceMs,
+                    nowMs=nowMs,
+                    endConfirmed=endConfirmed,
+                    endCooldownUntilMs=indicatorEndCooldownUntil
+                )
+                if(!indicatorRoundActive && shouldArmRound){
+                    indicatorRoundArmSource=if(textLive) "ocr_chart_multiplier" else "tracked_aircraft"
                     // A new round receives a fresh, time-normalized baseline.
                     indicatorRoundActive=true
                     indicatorRoundStartedAtMs=nowMs
@@ -455,6 +467,7 @@ class ScreenMonitorService : Service() {
             if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=1600L){
                 detector.reset()
                 indicatorRoundActive=false
+                indicatorRoundArmSource="none"
                 indicatorLiveHits=0
                 indicatorLiveSinceMs=0L
                 indicatorNoLiveSinceMs=0L
@@ -541,8 +554,8 @@ class ScreenMonitorService : Service() {
             // Keep this instrumentation debug-only so production capture is unaffected.
             if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
                 val debugChartFloor = if (w > h) 0.008 else 0.07
-                val debugTextLive = textVerifier.isVerified() &&
-                    state.multiplierVisualScore >= debugChartFloor && state.sceneScore >= 0.08
+                // Keep telemetry aligned with the production OCR-first arming policy.
+                val debugTextLive = textVerifier.isVerified()
                 val debugMovingAircraftLive = state.isLive &&
                     state.sceneScore >= 0.16 &&
                     state.planeScore >= 0.08 &&
@@ -598,6 +611,9 @@ class ScreenMonitorService : Service() {
                         } ?: 0)
                         .putExtra("liveConfidence", state.sceneScore)
                         .putExtra("identityConfirmed", textVerifier.isVerified())
+                        .putExtra("ocrLiveCandidate", debugTextLive)
+                        .putExtra("movingAircraftLiveCandidate", debugMovingAircraftLive)
+                        .putExtra("roundArmSource", indicatorRoundArmSource)
                         .putExtra("planeScore", state.planeScore)
                         .putExtra("sceneScore", state.sceneScore)
                         .putExtra("multiplierVisualScore", state.multiplierVisualScore)

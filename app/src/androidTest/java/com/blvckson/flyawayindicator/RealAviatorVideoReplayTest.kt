@@ -338,6 +338,11 @@ class RealAviatorVideoReplayTest {
                     fixture.minimumWarningLeadMs + fixture.markerUncertaintyMs
                 val guaranteedMaximumLeadMs =
                     fixture.maximumWarningLeadMs - fixture.markerUncertaintyMs
+                val guaranteedWindowDescription = if (timingCertifiable) {
+                    "$guaranteedMinimumLeadMs..$guaranteedMaximumLeadMs"
+                } else {
+                    "not-certifiable-from-marker-uncertainty"
+                }
                 val apparentInWindowCount = warningLeads.count {
                     it in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
                 }
@@ -385,7 +390,7 @@ class RealAviatorVideoReplayTest {
                             "missed=$missedCount, extra=$extraCount, leadsMs=$warningLeads, " +
                             "markerUncertaintyMs=${fixture.markerUncertaintyMs}, " +
                             "timingCertifiable=$timingCertifiable, " +
-                            "guaranteedLeadWindowMs=$guaranteedMinimumLeadMs..${guaranteedMaximumLeadMs}"
+                            "guaranteedLeadWindowMs=$guaranteedWindowDescription"
                     )
                 }
 

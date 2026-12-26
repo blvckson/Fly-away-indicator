@@ -200,6 +200,13 @@ try:
                 f"manifest references {len(clip_paths)}, archive contains {len(mp4_entries)}."
             )
 
+        if timing_certifiable_count != 55:
+            fail(
+                "Timing acceptance requires independently precise markers for all 55 rounds; "
+                f"found {timing_certifiable_count}/55 within the guaranteed 350–2,000 ms window. "
+                "Do not use ±1,000 ms manual timestamps for timing acceptance."
+            )
+
         bad_zip_member = bundle.testzip()
         if bad_zip_member:
             fail(f"Fixture archive CRC validation failed at {bad_zip_member}.")

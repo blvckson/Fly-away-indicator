@@ -123,6 +123,10 @@ class ScreenMonitorService : Service() {
     private var lastPlaneDx=0f
     private var lastPlaneDy=0f
     private var lastPlaneObservedAtMs=0L
+    // Actual ImageReader and frame-processing counters; indicatorFrames is a separate post-arm metric.
+    private var captureFrames=0L
+    private var processedFrames=0L
+    private var framePipelineErrors=0L
 
     override fun onCreate(){
         super.onCreate()
@@ -173,9 +177,13 @@ class ScreenMonitorService : Service() {
         val m=resources.displayMetrics
         val w=m.widthPixels
         val h=m.heightPixels
+        captureFrames=0L
+        processedFrames=0L
+        framePipelineErrors=0L
         reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
         reader!!.setOnImageAvailableListener({ir->
             val image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+            captureFrames++
             try{
                 val p=image.planes[0]
                 val row=p.rowStride
@@ -189,12 +197,14 @@ class ScreenMonitorService : Service() {
                 updateLivePreview(frame)
                 processFrame(frame,w,h,m.densityDpi)
                 frame.recycle()
-            }catch(_:Throwable){}finally{image.close()}
+            }catch(_:Throwable){framePipelineErrors++}finally{image.close()}
         },handler)
         projection?.createVirtualDisplay("FlyAwayAnalysis",w,h,m.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler)
     }
 
     private fun processFrame(frame:Bitmap,w:Int,h:Int,density:Int){
+        processedFrames++
+        val frameProcessingStartedAtMs=SystemClock.elapsedRealtime()
         textVerifier.inspect(frame)
         val state=detector.inspect(frame)
         val frameNowMs=SystemClock.elapsedRealtime()
@@ -650,7 +660,10 @@ class ScreenMonitorService : Service() {
                         .putExtra("requiredConfirmations", 2)
                         .putExtra("smoothedPreScore", indicatorPreScore)
                         .putExtra("baselineRise", debugCandidate - indicatorBaselineScore)
-                        .putExtra("processedFrames", indicatorFrames.toLong())
+                        .putExtra("captureFrames", captureFrames)
+                        .putExtra("processedFrames", processedFrames)
+                        .putExtra("captureFrameErrors", framePipelineErrors)
+                        .putExtra("frameProcessingMs", (SystemClock.elapsedRealtime() - frameProcessingStartedAtMs).coerceAtLeast(0L))
                 )
             }
         }

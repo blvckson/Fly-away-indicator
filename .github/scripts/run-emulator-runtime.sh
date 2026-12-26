@@ -31,10 +31,23 @@ adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 
 mkdir -p app/build/reports/real-aviator
 adb logcat -c || true
+fixture_archive="app/src/androidTest/assets/real_aviator/pr32-55-round-fixtures.zip"
+shopt -s nullglob
+fixture_parts=(app/src/androidTest/assets/real_aviator/parts/PR32_55_fixtures_part*_of4.zip)
+require_full55=false
+run_scope="one bundled real-gameplay excerpt (diagnostic only)"
+if [[ -s "$fixture_archive" || ${#fixture_parts[@]} -gt 0 ]]; then
+  # Presence of any full-pack input opts into strict validation. Missing parts,
+  # incorrect annotations, or a non-55 manifest must fail instead of falling back.
+  python3 .github/scripts/validate-real-aviator-fixtures.py
+  require_full55=true
+  run_scope="all 55 real-gameplay rounds"
+fi
+
 set +e
 run_gradle_with_retry connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest \
-  -Pandroid.testInstrumentationRunnerArguments.realAviator.requireFull55=false
+  -Pandroid.testInstrumentationRunnerArguments.realAviator.requireFull55=$require_full55
 test_result=$?
 set -e
 
@@ -53,7 +66,7 @@ fi
 {
   echo "### Android 8.1 bundled real-video smoke"
   echo
-  echo "**Scope:** one repository-bundled real gameplay excerpt; diagnostic only, not 55-round acceptance."
+  echo "**Scope:** ${run_scope}."
   echo
   echo "#### Detector result"
   sed 's/^/    /' app/build/reports/real-aviator/result-lines.txt

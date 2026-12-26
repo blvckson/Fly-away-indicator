@@ -112,7 +112,8 @@ class RealAviatorVideoReplayTest {
         val summary = StringBuilder(
             "run_mode,video_id,round,recording,layout,source_start_ms,clip_duration_ms,flyaway_markers," +
                 "marker_uncertainty_ms,marker_source,timing_certifiable,apparent_in_window,red_events,missed_markers," +
-                "extra_red_events,visual_samples,identity_samples,live_round_samples,scoring_samples,raw_report\n"
+                "extra_red_events,visual_samples,identity_samples,live_round_samples,scoring_samples," +
+                "capture_frames,processed_frames,capture_frame_errors,raw_report\n"
         )
 
         // Playback/telemetry alone is not a successful warning test: every
@@ -349,7 +350,12 @@ class RealAviatorVideoReplayTest {
                 val identitySamples = sampleLines.count { it.contains("identityConfirmed=true") }
                 val liveRoundSamples = sampleLines.count { it.contains("roundActive=true") }
                 val scoringSamples = sampleLines.count { it.contains("warningScoringActive=true") }
+                val captureFrames = sampleLines.mapNotNull { Regex("""(?:^|[;,])captureFrames=(\d+)""").find(it)?.groupValues?.get(1)?.toLongOrNull() }.maxOrNull() ?: 0L
+                val processedFrames = sampleLines.mapNotNull { Regex("""(?:^|[;,])processedFrames=(\d+)""").find(it)?.groupValues?.get(1)?.toLongOrNull() }.maxOrNull() ?: 0L
+                val captureFrameErrors = sampleLines.mapNotNull { Regex("""(?:^|[;,])captureFrameErrors=(\d+)""").find(it)?.groupValues?.get(1)?.toLongOrNull() }.maxOrNull() ?: 0L
 
+                assertTrue("$assetName produced no MediaProjection/ImageReader frames.", captureFrames > 0L)
+                assertTrue("$assetName produced no processed detector frames.", processedFrames > 0L)
                 assertTrue(
                     "$assetName report does not contain the annotated number of round ends. rows=$resultRows",
                     resultRows.size == fixture.markersMs.size
@@ -391,6 +397,9 @@ class RealAviatorVideoReplayTest {
                     .append(identitySamples).append(',')
                     .append(liveRoundSamples).append(',')
                     .append(scoringSamples).append(',')
+                    .append(captureFrames).append(',')
+                    .append(processedFrames).append(',')
+                    .append(captureFrameErrors).append(',')
                     .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
 
                 val outOfWindowLeads = if (timingCertifiable) {

@@ -240,10 +240,26 @@ class RealAviatorVideoReplayTest {
                 assertNotNull("$assetName did not start video playback: ${events.takeLast(8)}", started)
 
                 val clipDuration = started!!.durationMs
-                // Save a true emulator screenshot while the real recording is visible.
-                // This distinguishes a player-rendering failure from a MediaProjection
-                // capture failure when the detector telemetry contains dark frames.
-                SystemClock.sleep(1_000L)
+                // STARTED is emitted by MediaPlayer.onPrepared. It is not proof
+                // that a decoded frame has reached the display. Wait until the
+                // TextureView reports a rendered frame at the same terminal-near
+                // timestamp used by the source-frame decode validation.
+                val displayProbeAtMs = (markerInClipMs - 800L).coerceAtLeast(500L)
+                val displayedFrame = waitForEvent(
+                    events,
+                    eventStartIndex,
+                    assetName,
+                    "FRAME_READY",
+                    minOf(clipDuration + 5_000L, displayProbeAtMs + 12_000L)
+                )
+                assertNotNull(
+                    "$assetName playback prepared but never rendered a decoded TextureView frame " +
+                        "at/after ${displayProbeAtMs}ms. A prepared MediaPlayer is not visible-video evidence.",
+                    displayedFrame
+                )
+                SystemClock.sleep(250L)
+                // Save a true emulator screenshot after the target video frame is rendered.
+                // This distinguishes player rendering from MediaProjection capture.
                 val screenshotFile = File(
                     reportsDir,
                     assetName.removeSuffix(".mp4") + "-visible-screen.png"
@@ -282,15 +298,8 @@ class RealAviatorVideoReplayTest {
                     )
                     val minimumViewportMean = if (fixture.diagnosticOnly) 0.01 else 0.035
                     val minimumViewportSpread = if (fixture.diagnosticOnly) 0.008 else 0.025
-                    assertTrue(
-                        "$assetName game viewport is blank; playback controls alone must not satisfy " +
-                            "the visible-video check (mean=$gameMean, spread=$gameSpread).",
-                        gameMean >= minimumViewportMean &&
-                            gameSpread >= minimumViewportSpread
-                    )
-                    // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
-                    // what Android actually displayed without pulling app-private
-                    // screenshots from the emulator after instrumentation teardown.
+                    // Always preserve the visible-screen thumbnail before asserting,
+                    // so a future blank-frame regression remains diagnosable in CI.
                     val thumbnail = Bitmap.createScaledBitmap(visibleScreen, 72, 128, true)
                     val thumbnailBytes = ByteArrayOutputStream()
                     thumbnail.compress(Bitmap.CompressFormat.JPEG, 45, thumbnailBytes)
@@ -300,6 +309,13 @@ class RealAviatorVideoReplayTest {
                             Base64.encodeToString(thumbnailBytes.toByteArray(), Base64.NO_WRAP)
                     )
                     thumbnail.recycle()
+                    assertTrue(
+                        "$assetName game viewport is blank after a decoded frame was rendered; " +
+                            "playback controls alone must not satisfy the visible-video check " +
+                            "(positionMs=${displayedFrame!!.durationMs}, mean=$gameMean, spread=$gameSpread).",
+                        gameMean >= minimumViewportMean &&
+                            gameSpread >= minimumViewportSpread
+                    )
                 } finally {
                     visibleScreen.recycle()
                 }
@@ -433,6 +449,22 @@ class RealAviatorVideoReplayTest {
                     accuracyFailures.joinToString("; "),
                 accuracyFailures.isEmpty()
             )
+        } catch (failure: Throwable) {
+            // Export partial state even when playback/rendering or the detector
+            // assertion fails. An absent summary must never hide a failed replay.
+            val failureRow = "RUN_STATUS,FAILED,events=${events.size}," +
+                "visualSamples=${visualSamples.size},reason=${failure.javaClass.simpleName}\n"
+            val partialSummary = summary.toString() + failureRow
+            summaryFile.writeText(partialSummary)
+            partialSummary.lineSequence().forEach { line ->
+                android.util.Log.i("REAL_AVIATOR_SUMMARY", line)
+            }
+            android.util.Log.e(
+                "REAL_AVIATOR_FAILURE",
+                "Replay stopped with ${failure.javaClass.simpleName}: ${failure.message}",
+                failure
+            )
+            throw failure
         } finally {
             try { target.unregisterReceiver(replayReceiver) } catch (_: Throwable) {}
             target.stopService(Intent(target, ScreenMonitorService::class.java))

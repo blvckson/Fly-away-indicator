@@ -8,7 +8,6 @@ import android.content.IntentFilter
 import android.database.Cursor
 import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.net.Uri
@@ -863,6 +862,9 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
     init {
         surfaceTextureListener = this
         keepScreenOn = true
+        // Aspect-fit transforms can leave letterbox areas; preserve the Activity's
+        // black background rather than forcing opaque texture coverage.
+        isOpaque = false
     }
 
     fun setOnPreparedListener(listener: MediaPlayer.OnPreparedListener) {
@@ -976,13 +978,26 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
         val player = mediaPlayer ?: return
         val videoWidth = player.videoWidth
         val videoHeight = player.videoHeight
-        if (videoWidth <= 0 || videoHeight <= 0 || width <= 0 || height <= 0) return
+        val viewWidth = width
+        val viewHeight = height
+        if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
+
+        // TextureView's transform is in view-local coordinates, not raw video
+        // pixel coordinates. The old setRectToRect(videoPixels, viewPixels)
+        // applied the full screen scale again (roughly 15x on the API-27
+        // emulator), zooming/cropping the replay. The texture already fills the
+        // view, so correct only the aspect-ratio distortion and center the frame.
+        val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
+        val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
         val matrix = Matrix()
-        matrix.setRectToRect(
-            RectF(0f, 0f, videoWidth.toFloat(), videoHeight.toFloat()),
-            RectF(0f, 0f, width.toFloat(), height.toFloat()),
-            Matrix.ScaleToFit.CENTER
-        )
+        when {
+            viewAspect > videoAspect -> {
+                matrix.setScale(videoAspect / viewAspect, 1f, viewWidth / 2f, viewHeight / 2f)
+            }
+            viewAspect < videoAspect -> {
+                matrix.setScale(1f, viewAspect / videoAspect, viewWidth / 2f, viewHeight / 2f)
+            }
+        }
         setTransform(matrix)
     }
 

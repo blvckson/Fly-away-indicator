@@ -110,7 +110,7 @@ class RealAviatorVideoReplayTest {
         val summaryFile = File(reportsDir, "emulator-real-video-results.csv")
         val summary = StringBuilder(
             "video_id,round,recording,layout,source_start_ms,clip_duration_ms,flyaway_markers," +
-                "marker_uncertainty_ms,marker_source,timing_certifiable,red_events,missed_markers," +
+                "marker_uncertainty_ms,marker_source,timing_certifiable,apparent_in_window,red_events,missed_markers," +
                 "extra_red_events,visual_samples,identity_samples,live_round_samples,scoring_samples,raw_report\n"
         )
 
@@ -349,6 +349,7 @@ class RealAviatorVideoReplayTest {
                     .append(fixture.markerUncertaintyMs).append(',')
                     .append(csv(fixture.markerSource)).append(',')
                     .append(timingCertifiable).append(',')
+                    .append(apparentInWindowCount).append(',')
                     .append(rawRedCount).append(',')
                     .append(missedCount).append(',')
                     .append(extraCount).append(',')

@@ -330,6 +330,7 @@ class RealAviatorVideoReplayTest {
                     resultRows.size == fixture.markersMs.size
                 )
 
+                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
                 val timingCertifiable =
                     fixture.markerUncertaintyMs * 2L <=
                         (fixture.maximumWarningLeadMs - fixture.minimumWarningLeadMs)
@@ -337,7 +338,9 @@ class RealAviatorVideoReplayTest {
                     fixture.minimumWarningLeadMs + fixture.markerUncertaintyMs
                 val guaranteedMaximumLeadMs =
                     fixture.maximumWarningLeadMs - fixture.markerUncertaintyMs
-                val apparentInWindowCount = warningLeadsCount(resultRows)
+                val apparentInWindowCount = warningLeads.count {
+                    it in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
+                }
 
                 summary.append(fixture.videoId).append(',')
                     .append(fixture.roundNumber).append(',')
@@ -359,14 +362,6 @@ class RealAviatorVideoReplayTest {
                     .append(scoringSamples).append(',')
                     .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
 
-                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
-                val timingCertifiable =
-                    fixture.markerUncertaintyMs * 2L <=
-                        (fixture.maximumWarningLeadMs - fixture.minimumWarningLeadMs)
-                val guaranteedMinimumLeadMs =
-                    fixture.minimumWarningLeadMs + fixture.markerUncertaintyMs
-                val guaranteedMaximumLeadMs =
-                    fixture.maximumWarningLeadMs - fixture.markerUncertaintyMs
                 val outOfWindowLeads = if (timingCertifiable) {
                     warningLeads.filter { it !in guaranteedMinimumLeadMs..guaranteedMaximumLeadMs }
                 } else {
@@ -421,10 +416,8 @@ class RealAviatorVideoReplayTest {
         }
     }
 
-    private fun warningLeadsCount(resultRows: List<String>): Int =
-        resultRows.count { it.split(',').getOrNull(4)?.toLongOrNull()?.let { lead ->
-            lead in 350L..2_000L
-        } == true }
+    private fun csv(value: String): String =
+        "\""+value.replace("\"", "\"\"")+"\""
 
     private fun luminanceSamples(bitmap: Bitmap): List<Double> {
         val stepX = (bitmap.width / 64).coerceAtLeast(1)

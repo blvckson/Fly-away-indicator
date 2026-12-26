@@ -1,5 +1,11 @@
 package com.blvckson.flyawayindicator
 
+import android.graphics.Bitmap
+import android.os.SystemClock
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
 /**
  * Bottom edge of the active flight chart. Landscape Aviator places the aircraft
  * lower in the graph (observed around 0.76–0.78 of screen height); a 0.70 cut
@@ -8,12 +14,6 @@ package com.blvckson.flyawayindicator
  */
 internal fun flightScanBottomFraction(isLandscape: Boolean): Float =
     if (isLandscape) 0.86f else 0.52f
-
-import android.graphics.Bitmap
-import android.os.SystemClock
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.sqrt
 
 data class LiveScreenState(
     val isLive: Boolean,

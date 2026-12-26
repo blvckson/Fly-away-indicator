@@ -118,6 +118,8 @@ class AviatorVideoReplayActivity : Activity() {
     private var recordingName = "aviator-recording.mp4"
     private var pendingCsv = ""
     private var automatedReportPath: String? = null
+    private var automatedVisibleFrameReadyAtMs = Long.MAX_VALUE
+    private var automatedVisibleFrameReported = false
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -311,6 +313,12 @@ class AviatorVideoReplayActivity : Activity() {
             endPositions.clear()
             intent.getLongArrayExtra(EXTRA_TEST_FLYAWAY_POSITIONS_MS)
                 ?.forEach { endPositions.add(it.coerceAtLeast(0L)) }
+            // MediaPlayer.onPrepared only means the decoder is ready; it does not
+            // mean a video frame has reached the TextureView. Wait for a real
+            // rendered frame near the independently annotated round-end region.
+            automatedVisibleFrameReadyAtMs =
+                ((endPositions.minOrNull() ?: 1_500L) - 800L).coerceAtLeast(500L)
+            automatedVisibleFrameReported = false
             lastVisualVideoMs = Long.MIN_VALUE
             playbackAnchors.clear()
             if (testVideo.isFile && testVideo.length() > 0L) {
@@ -705,6 +713,20 @@ class AviatorVideoReplayActivity : Activity() {
         )
     }
 
+    internal fun onAutomatedReplayTextureFrameRendered(positionMs: Long) {
+        if (automatedReportPath.isNullOrBlank() ||
+            automatedVisibleFrameReported ||
+            !videoStarted ||
+            positionMs < automatedVisibleFrameReadyAtMs
+        ) return
+        automatedVisibleFrameReported = true
+        publishAutomatedReplayEvent(
+            "FRAME_READY",
+            "Decoded TextureView frame rendered at ${positionMs}ms; target=${automatedVisibleFrameReadyAtMs}ms",
+            positionMs
+        )
+    }
+
     private fun publishAutomatedReplayEvent(
         state: String,
         detail: String,
@@ -900,7 +922,16 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
         return true
     }
 
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+        val player = mediaPlayer ?: return
+        val positionMs = try {
+            player.currentPosition.toLong()
+        } catch (_: IllegalStateException) {
+            return
+        }
+        (context as? AviatorVideoReplayActivity)
+            ?.onAutomatedReplayTextureFrameRendered(positionMs)
+    }
 
     private fun prepareWhenSurfaceReady() {
         if (!isAvailable || mediaPlayer != null) return

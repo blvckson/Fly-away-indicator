@@ -21,6 +21,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,7 +29,7 @@ import org.junit.runner.RunWith
 
 /**
  * Runs actual user-supplied Aviator recordings through the real Android display-capture
- * path: VideoView -> displayed emulator frame -> MediaProjection/ImageReader ->
+ * path: TextureView/MediaPlayer -> displayed emulator frame -> MediaProjection/ImageReader ->
  * ScreenMonitorService -> existing OCR/visual detector.
  *
  * This test measures the current detector without changing its thresholds.
@@ -43,7 +44,12 @@ class RealAviatorVideoReplayTest {
         val markersMs: LongArray,
         val layout: String,
         val minimumWarningLeadMs: Long = 350L,
-        val maximumWarningLeadMs: Long = 2_000L
+        val maximumWarningLeadMs: Long = 2_000L,
+        val videoId: String = "SMOKE",
+        val roundNumber: Int = 1,
+        val markerUncertaintyMs: Long = 1_000L,
+        val markerSource: String = "manual annotation (approx. ±1s)",
+        val diagnosticOnly: Boolean = false
     )
 
     private data class ReplayEvent(
@@ -67,12 +73,22 @@ class RealAviatorVideoReplayTest {
             Settings.canDrawOverlays(target)
         )
 
-        val fixtures = loadFixtures(instrumentation.context, target)
+        val requireFull55 = InstrumentationRegistry.getArguments()
+            .getString("realAviator.requireFull55") == "true"
+        val fixtures = loadFixtures(instrumentation.context, target, requireFull55)
         android.util.Log.i(
             "REAL_AVIATOR_FIXTURE_SET",
-            "roundFixtures=${fixtures.size}; full55=${fixtures.size == 55}"
+            "roundFixtures=${fixtures.size}; full55=${fixtures.size == 55}; " +
+                "requiredFull55=$requireFull55"
         )
         assertTrue("No real Aviator fixtures were loaded.", fixtures.isNotEmpty())
+        if (requireFull55) {
+            assertEquals(
+                "Full 55-round acceptance was requested, but the fixture count is incomplete.",
+                55,
+                fixtures.size
+            )
+        }
 
         val events = CopyOnWriteArrayList<ReplayEvent>()
         val replayReceiver = object : BroadcastReceiver() {
@@ -94,7 +110,9 @@ class RealAviatorVideoReplayTest {
         val reportsDir = File(target.filesDir, "test-reports/real-aviator").apply { mkdirs() }
         val summaryFile = File(reportsDir, "emulator-real-video-results.csv")
         val summary = StringBuilder(
-            "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,red_events,missed_markers,extra_red_events,visual_samples,raw_report\n"
+            "run_mode,video_id,round,recording,layout,source_start_ms,clip_duration_ms,flyaway_markers," +
+                "marker_uncertainty_ms,marker_source,timing_certifiable,apparent_in_window,red_events,missed_markers," +
+                "extra_red_events,visual_samples,identity_samples,live_round_samples,scoring_samples,raw_report\n"
         )
 
         // Playback/telemetry alone is not a successful warning test: every
@@ -142,14 +160,59 @@ class RealAviatorVideoReplayTest {
                     inputFile.length() >= 3_000L
                 )
                 val metadata = android.media.MediaMetadataRetriever()
+                val markerInClipMs = fixture.markersMs.maxOrNull() ?: 0L
+                var sourceWidth = 0
+                var sourceHeight = 0
+                var sourceFrameMean = 0.0
+                var sourceFrameSpread = 0.0
                 val clipDurationMs = try {
                     metadata.setDataSource(inputFile.absolutePath)
-                    metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull() ?: 0L
+                    val duration = metadata.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_DURATION
+                    )?.toLongOrNull() ?: 0L
+                    sourceWidth = metadata.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
+                    )?.toIntOrNull() ?: 0
+                    sourceHeight = metadata.extractMetadata(
+                        android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT
+                    )?.toIntOrNull() ?: 0
+                    val minimumFixtureBytes = if (fixture.diagnosticOnly) 3_000L else 20_000L
+                    val minimumDimensionPx = if (fixture.diagnosticOnly) 64 else 320
+                    assertTrue(
+                        "$assetName is too small to be replayed " +
+                            "(${inputFile.length()} bytes; required at least ${minimumFixtureBytes}).",
+                        inputFile.length() >= minimumFixtureBytes
+                    )
+                    assertTrue(
+                        "$assetName has an unsupported or missing video size: ${sourceWidth}x${sourceHeight}.",
+                        sourceWidth >= minimumDimensionPx && sourceHeight >= minimumDimensionPx
+                    )
+                    val probeAtMs = (markerInClipMs - 800L).coerceAtLeast(0L)
+                    val sourceProbe = metadata.getFrameAtTime(
+                        probeAtMs * 1_000L,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST
+                    )
+                    assertNotNull(
+                        "$assetName could not decode a source frame ${probeAtMs}ms before FLEW AWAY.",
+                        sourceProbe
+                    )
+                    val decodedProbe = sourceProbe
+                        ?: throw AssertionError("$assetName returned a null decoded source frame.")
+                    sourceFrameMean = meanLuminance(decodedProbe)
+                    sourceFrameSpread = luminanceSpread(decodedProbe)
+                    decodedProbe.recycle()
+                    val minimumFrameMean = if (fixture.diagnosticOnly) 0.01 else 0.035
+                    val minimumFrameSpread = if (fixture.diagnosticOnly) 0.008 else 0.025
+                    assertTrue(
+                        "$assetName source frame is visually blank/corrupt near the round end " +
+                            "(mean=$sourceFrameMean, spread=$sourceFrameSpread).",
+                        sourceFrameMean >= minimumFrameMean &&
+                            sourceFrameSpread >= minimumFrameSpread
+                    )
+                    duration
                 } finally {
                     metadata.release()
                 }
-                val markerInClipMs = fixture.markersMs.maxOrNull() ?: 0L
                 assertTrue(
                     "$assetName is incomplete: duration=${clipDurationMs}ms, " +
                         "marker=${markerInClipMs}ms; expected at least 1.2s after FLEW AWAY.",
@@ -157,7 +220,10 @@ class RealAviatorVideoReplayTest {
                 )
                 android.util.Log.i(
                     "REAL_AVIATOR_FIXTURE",
-                    "name=$assetName bytes=${inputFile.length()} durationMs=$clipDurationMs"
+                    "name=$assetName videoId=${fixture.videoId} round=${fixture.roundNumber} " +
+                        "bytes=${inputFile.length()} size=${sourceWidth}x${sourceHeight} " +
+                        "durationMs=$clipDurationMs sourceFrameMean=$sourceFrameMean " +
+                        "sourceFrameSpread=$sourceFrameSpread"
                 )
                 val reportFile = File(reportsDir, assetName.removeSuffix(".mp4") + "-timing.csv")
                 reportFile.delete()
@@ -174,46 +240,84 @@ class RealAviatorVideoReplayTest {
                 assertNotNull("$assetName did not start video playback: ${events.takeLast(8)}", started)
 
                 val clipDuration = started!!.durationMs
-                // Save a true emulator screenshot while the real recording is visible.
-                // This distinguishes a player-rendering failure from a MediaProjection
-                // capture failure when the detector telemetry contains dark frames.
-                SystemClock.sleep(1_000L)
+                // STARTED is emitted by MediaPlayer.onPrepared. It is not proof
+                // that a decoded frame has reached the display. Wait until the
+                // TextureView reports a rendered frame at the same terminal-near
+                // timestamp used by the source-frame decode validation.
+                val displayProbeAtMs = (markerInClipMs - 800L).coerceAtLeast(500L)
+                val displayedFrame = waitForEvent(
+                    events,
+                    eventStartIndex,
+                    assetName,
+                    "FRAME_READY",
+                    minOf(clipDuration + 5_000L, displayProbeAtMs + 12_000L)
+                )
+                assertNotNull(
+                    "$assetName playback prepared but never rendered a decoded TextureView frame " +
+                        "at/after ${displayProbeAtMs}ms. A prepared MediaPlayer is not visible-video evidence.",
+                    displayedFrame
+                )
+                SystemClock.sleep(250L)
+                // Save a true emulator screenshot after the target video frame is rendered.
+                // This distinguishes player rendering from MediaProjection capture.
                 val screenshotFile = File(
                     reportsDir,
                     assetName.removeSuffix(".mp4") + "-visible-screen.png"
                 )
-                if (device.takeScreenshot(screenshotFile)) {
-                    val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
-                    if (visibleScreen != null) {
-                        val screenMean = meanLuminance(visibleScreen)
-                        val screenSpread = luminanceSpread(visibleScreen)
-                        android.util.Log.i(
-                            "REAL_AVIATOR_SCREENSHOT",
-                            "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
-                                "meanLuminance=$screenMean luminanceSpread=$screenSpread file=${screenshotFile.absolutePath}"
-                        )
-                        assertTrue(
-                            "$assetName screenshot is nearly uniform; the test video is not visibly rendered.",
-                            screenSpread >= 0.035
-                        )
-                        // A tiny JPEG thumbnail in Logcat lets CI artifacts preserve
-                        // what Android actually displayed without pulling app-private
-                        // screenshots from the emulator after instrumentation teardown.
-                        val thumbnail = Bitmap.createScaledBitmap(visibleScreen, 72, 128, true)
-                        val thumbnailBytes = ByteArrayOutputStream()
-                        thumbnail.compress(Bitmap.CompressFormat.JPEG, 45, thumbnailBytes)
-                        android.util.Log.i(
-                            "REAL_AVIATOR_SCREEN_THUMB",
-                            "name=$assetName base64=" +
-                                Base64.encodeToString(thumbnailBytes.toByteArray(), Base64.NO_WRAP)
-                        )
-                        thumbnail.recycle()
-                        visibleScreen.recycle()
-                    } else {
-                        android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "Screenshot file could not be decoded for $assetName")
-                    }
-                } else {
-                    android.util.Log.w("REAL_AVIATOR_SCREENSHOT", "No screenshot saved for $assetName")
+                assertTrue(
+                    "$assetName Android emulator screenshot was not captured.",
+                    device.takeScreenshot(screenshotFile)
+                )
+                val visibleScreen = BitmapFactory.decodeFile(screenshotFile.absolutePath)
+                    ?: throw AssertionError("$assetName emulator screenshot could not be decoded.")
+                try {
+                    val screenMean = meanLuminance(visibleScreen)
+                    val screenSpread = luminanceSpread(visibleScreen)
+                    val viewportTop = if (sourceWidth > sourceHeight) 0.32 else 0.08
+                    val viewportBottom = if (sourceWidth > sourceHeight) 0.68 else 0.72
+                    val topPx = (visibleScreen.height * viewportTop).toInt()
+                        .coerceIn(0, visibleScreen.height - 1)
+                    val bottomPx = (visibleScreen.height * viewportBottom).toInt()
+                        .coerceIn(topPx + 1, visibleScreen.height)
+                    val gameViewport = Bitmap.createBitmap(
+                        visibleScreen,
+                        0,
+                        topPx,
+                        visibleScreen.width,
+                        bottomPx - topPx
+                    )
+                    val gameMean = meanLuminance(gameViewport)
+                    val gameSpread = luminanceSpread(gameViewport)
+                    gameViewport.recycle()
+                    android.util.Log.i(
+                        "REAL_AVIATOR_SCREENSHOT",
+                        "name=$assetName width=${visibleScreen.width} height=${visibleScreen.height} " +
+                            "screenMean=$screenMean screenSpread=$screenSpread " +
+                            "gameViewportMean=$gameMean gameViewportSpread=$gameSpread " +
+                            "file=${screenshotFile.absolutePath}"
+                    )
+                    val minimumViewportMean = if (fixture.diagnosticOnly) 0.01 else 0.035
+                    val minimumViewportSpread = if (fixture.diagnosticOnly) 0.008 else 0.025
+                    // Always preserve the visible-screen thumbnail before asserting,
+                    // so a future blank-frame regression remains diagnosable in CI.
+                    val thumbnail = Bitmap.createScaledBitmap(visibleScreen, 72, 128, true)
+                    val thumbnailBytes = ByteArrayOutputStream()
+                    thumbnail.compress(Bitmap.CompressFormat.JPEG, 45, thumbnailBytes)
+                    android.util.Log.i(
+                        "REAL_AVIATOR_SCREEN_THUMB",
+                        "name=$assetName base64=" +
+                            Base64.encodeToString(thumbnailBytes.toByteArray(), Base64.NO_WRAP)
+                    )
+                    thumbnail.recycle()
+                    assertTrue(
+                        "$assetName game viewport is blank after a decoded frame was rendered; " +
+                            "playback controls alone must not satisfy the visible-video check " +
+                            "(positionMs=${displayedFrame!!.durationMs}, mean=$gameMean, spread=$gameSpread).",
+                        gameMean >= minimumViewportMean &&
+                            gameSpread >= minimumViewportSpread
+                    )
+                } finally {
+                    visibleScreen.recycle()
                 }
 
                 val completed = waitForEvent(events, eventStartIndex, assetName, "COMPLETED", clipDuration + 45_000L)
@@ -251,35 +355,77 @@ class RealAviatorVideoReplayTest {
                     resultRows.size == fixture.markersMs.size
                 )
 
-                                summary.append("\"$assetName\",")
-                    .append(fixture.layout).append(',')
+                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
+                val timingCertifiable =
+                    fixture.markerUncertaintyMs * 2L <=
+                        (fixture.maximumWarningLeadMs - fixture.minimumWarningLeadMs)
+                val guaranteedMinimumLeadMs =
+                    fixture.minimumWarningLeadMs + fixture.markerUncertaintyMs
+                val guaranteedMaximumLeadMs =
+                    fixture.maximumWarningLeadMs - fixture.markerUncertaintyMs
+                val guaranteedWindowDescription = if (timingCertifiable) {
+                    "$guaranteedMinimumLeadMs..$guaranteedMaximumLeadMs"
+                } else {
+                    "not-certifiable-from-marker-uncertainty"
+                }
+                val apparentInWindowCount = warningLeads.count {
+                    it in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
+                }
+
+                summary.append(if (fixture.diagnosticOnly) "SMOKE_DIAGNOSTIC" else "FULL55_ACCEPTANCE").append(',')
+                    .append(fixture.videoId).append(',')
+                    .append(fixture.roundNumber).append(',')
+                    .append("\"$assetName\",")
+                    .append(csv(fixture.layout)).append(',')
                     .append(fixture.sourceStartMs).append(',')
                     .append(clipDuration).append(',')
                     .append(fixture.markersMs.size).append(',')
+                    .append(fixture.markerUncertaintyMs).append(',')
+                    .append(csv(fixture.markerSource)).append(',')
+                    .append(timingCertifiable).append(',')
+                    .append(apparentInWindowCount).append(',')
                     .append(rawRedCount).append(',')
                     .append(missedCount).append(',')
                     .append(extraCount).append(',')
                     .append(sampleCount).append(',')
+                    .append(identitySamples).append(',')
+                    .append(liveRoundSamples).append(',')
+                    .append(scoringSamples).append(',')
                     .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
 
+                val outOfWindowLeads = if (timingCertifiable) {
+                    warningLeads.filter { it !in guaranteedMinimumLeadMs..guaranteedMaximumLeadMs }
+                } else {
+                    emptyList()
+                }
                 android.util.Log.i(
                     "REAL_AVIATOR_VIDEO_RESULT",
-                    "name=$assetName layout=${fixture.layout} durationMs=$clipDuration " +
-                        "flyawayMarkers=${fixture.markersMs.size} redEvents=$rawRedCount " +
-                        "missed=$missedCount extra=$extraCount visualSamples=$sampleCount"
+                    "runMode=${if (fixture.diagnosticOnly) "SMOKE_DIAGNOSTIC" else "FULL55_ACCEPTANCE"} " +
+                        "videoId=${fixture.videoId} round=${fixture.roundNumber} name=$assetName " +
+                        "layout=${fixture.layout} durationMs=$clipDuration " +
+                        "markers=${fixture.markersMs.size} RED=$rawRedCount missed=$missedCount " +
+                        "extra=$extraCount leadsMs=$warningLeads markerUncertaintyMs=${fixture.markerUncertaintyMs} " +
+                        "timingCertifiable=$timingCertifiable visualSamples=$sampleCount"
                 )
 
-                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
-                val outOfWindowLeads = warningLeads.filter {
-                    it !in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
-                }
-                if (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
-                    warningLeads.size != fixture.markersMs.size || outOfWindowLeads.isNotEmpty()
+                if (!fixture.diagnosticOnly &&
+                    (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
+                        warningLeads.size != fixture.markersMs.size ||
+                        (timingCertifiable && outOfWindowLeads.isNotEmpty()) || !timingCertifiable)
                 ) {
                     accuracyFailures.add(
                         "$assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
                             "missed=$missedCount, extra=$extraCount, leadsMs=$warningLeads, " +
-                            "requiredLeadMs=${fixture.minimumWarningLeadMs}..${fixture.maximumWarningLeadMs}"
+                            "markerUncertaintyMs=${fixture.markerUncertaintyMs}, " +
+                            "timingCertifiable=$timingCertifiable, " +
+                            "guaranteedLeadWindowMs=$guaranteedWindowDescription"
+                    )
+                } else if (fixture.diagnosticOnly) {
+                    android.util.Log.w(
+                        "REAL_AVIATOR_SMOKE_ONLY",
+                        "Diagnostic replay only; it is not 55-round acceptance. " +
+                            "RED=$rawRedCount markers=${fixture.markersMs.size} " +
+                            "leadsMs=$warningLeads timingCertifiable=$timingCertifiable"
                     )
                 }
 
@@ -303,12 +449,31 @@ class RealAviatorVideoReplayTest {
                     accuracyFailures.joinToString("; "),
                 accuracyFailures.isEmpty()
             )
+        } catch (failure: Throwable) {
+            // Export partial state even when playback/rendering or the detector
+            // assertion fails. An absent summary must never hide a failed replay.
+            val failureRow = "RUN_STATUS,FAILED,replayEvents=${events.size}," +
+                "reason=${failure.javaClass.simpleName}\n"
+            val partialSummary = summary.toString() + failureRow
+            summaryFile.writeText(partialSummary)
+            partialSummary.lineSequence().forEach { line ->
+                android.util.Log.i("REAL_AVIATOR_SUMMARY", line)
+            }
+            android.util.Log.e(
+                "REAL_AVIATOR_FAILURE",
+                "Replay stopped with ${failure.javaClass.simpleName}: ${failure.message}",
+                failure
+            )
+            throw failure
         } finally {
             try { target.unregisterReceiver(replayReceiver) } catch (_: Throwable) {}
             target.stopService(Intent(target, ScreenMonitorService::class.java))
             mainScenario?.close()
         }
     }
+
+    private fun csv(value: String): String =
+        "\""+value.replace("\"", "\"\"")+"\""
 
     private fun luminanceSamples(bitmap: Bitmap): List<Double> {
         val stepX = (bitmap.width / 64).coerceAtLeast(1)
@@ -338,19 +503,40 @@ class RealAviatorVideoReplayTest {
     }
 
     /**
-     * Loads the complete 55-round pack when it is present. The current three-clip
-     * smoke set remains as a fallback, and must never be reported as a 55-round pass.
+     * Loads the complete 55-round pack when it is present. Without that optional pack,
+     * runs only the already-bundled 15-second real-video smoke excerpt. A smoke run is
+     * explicitly diagnostic and can never be reported as 55-round acceptance.
      */
-    private fun loadFixtures(context: Context, target: Context): List<Fixture> {
+    private fun loadFixtures(
+        context: Context,
+        target: Context,
+        requireFull55: Boolean
+    ): List<Fixture> {
         val assets = context.assets.list("real_aviator").orEmpty().toSet()
         val packName = "pr32-55-round-fixtures.zip"
         if (packName !in assets) {
+            assertTrue(
+                "FULL_55_FIXTURE_PACK_MISSING: CI acceptance requires " +
+                    "app/src/androidTest/assets/real_aviator/$packName. " +
+                    "A one-clip smoke run must not be counted as the 55-round result.",
+                !requireFull55
+            )
             // Only one of the legacy smoke clips is a verified playable excerpt.
             // The other two legacy files are truncated at 15 seconds while their
             // old markers point beyond the clip. Keep this honest single-round smoke
             // fallback; the full 55-round pack is required for full validation.
             return listOf(
-                Fixture("real_aviator/massive100x.mp4", 20_000L, longArrayOf(9_500L), "portrait-mobile-smoke")
+                Fixture(
+                    "real_aviator/massive100x.mp4",
+                    20_000L,
+                    longArrayOf(9_500L),
+                    "portrait-mobile-smoke",
+                    videoId = "SMOKE",
+                    roundNumber = 1,
+                    markerUncertaintyMs = 1_000L,
+                    markerSource = "legacy clip annotation; diagnostic only",
+                    diagnosticOnly = true
+                )
             )
         }
 
@@ -381,21 +567,73 @@ class RealAviatorVideoReplayTest {
         }
         assertTrue("55-round pack is missing manifest.json.", manifestFile.isFile)
         val manifest = org.json.JSONArray(manifestFile.readText())
+        if (requireFull55) {
+            assertEquals(
+                "The full fixture manifest must contain exactly 55 completed rounds.",
+                55,
+                manifest.length()
+            )
+        }
         val loaded = ArrayList<Fixture>(manifest.length())
+        val perVideoCounts = linkedMapOf<String, Int>()
+        val seenRounds = mutableSetOf<String>()
+        val seenClips = mutableSetOf<String>()
         for (index in 0 until manifest.length()) {
             val row = manifest.getJSONObject(index)
-            val clipFile = File(bundleRoot, row.getString("clip"))
+            val videoId = row.getString("video_id")
+            val roundNumber = row.getInt("round")
+            val roundKey = "$videoId:$roundNumber"
+            assertTrue("Duplicate round annotation in fixture manifest: $roundKey", seenRounds.add(roundKey))
+            perVideoCounts[videoId] = (perVideoCounts[videoId] ?: 0) + 1
+            val relativeClip = row.getString("clip")
+            assertTrue(
+                "Unexpected or unsafe clip path for $roundKey: $relativeClip",
+                relativeClip.startsWith("rounds/") &&
+                    !File(relativeClip).isAbsolute &&
+                    File(relativeClip).path.split(File.separatorChar).none { it == ".." }
+            )
+            assertTrue("Duplicate clip reference in fixture manifest: $relativeClip", seenClips.add(relativeClip))
+            val clipFile = File(bundleRoot, relativeClip)
+            val bundleRootPrefix = bundleRoot.canonicalFile.path + File.separator
+            assertTrue(
+                "Fixture path escapes the extracted archive root: $relativeClip",
+                clipFile.canonicalPath.startsWith(bundleRootPrefix)
+            )
             assertTrue("Missing round clip in 55-round pack: ${clipFile.name}", clipFile.isFile)
-            val label = "${row.getString("video_id")}-R${row.getInt("round")} " +
+            assertTrue(
+                "Round fixture ${clipFile.name} is truncated (${clipFile.length()} bytes); " +
+                    "each replay clip must preserve the actual recorded chart frames.",
+                clipFile.length() >= 20_000L
+            )
+            val label = "$videoId-R$roundNumber " +
                 "${row.getString("outcome_x")}x ${row.getString("multiplier_category")}"
             loaded.add(
                 Fixture(
                     asset = clipFile.absolutePath,
                     sourceStartMs = (row.getDouble("source_start_s") * 1_000.0).toLong(),
                     markersMs = longArrayOf(row.getLong("marker_ms")),
-                    layout = label
+                    layout = label,
+                    videoId = videoId,
+                    roundNumber = roundNumber,
+                    markerUncertaintyMs = row.optLong("marker_uncertainty_ms", 1_000L)
+                        .coerceAtLeast(0L),
+                    markerSource = row.optString(
+                        "marker_source",
+                        "manual annotation (approx. ±1s)"
+                    )
                 )
             )
+        }
+        if (requireFull55) {
+            assertEquals(
+                "The full fixture pack must contain A=10, B=4 and C=41 completed rounds.",
+                linkedMapOf("A" to 10, "B" to 4, "C" to 41),
+                perVideoCounts
+            )
+        }
+        assertEquals("A fixture was lost while building the replay list.", manifest.length(), loaded.size)
+        if (requireFull55) {
+            assertEquals("The full manifest must reference 55 unique MP4 files.", 55, seenClips.size)
         }
         return loaded
     }

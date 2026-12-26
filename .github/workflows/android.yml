@@ -27,7 +27,7 @@ jobs:
         run: |
           set -o pipefail
           for attempt in 1 2 3 4; do
-            if gradle testDebugUnitTest assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
+            if gradle testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
               exit 0
             fi
             if ! grep -Eqi 'HTTP 429|status code 429|Too Many Requests' /tmp/gradle-build.log; then
@@ -44,10 +44,10 @@ jobs:
           name: fly-away-indicator-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
-  emulator-real-video:
+  emulator-real-video-smoke:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,7 +79,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Replay real round footage on Android 8.1
+      - name: Replay bundled real Aviator smoke footage on Android 8.1
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 27
@@ -93,6 +93,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pr32-android81-real-video-reports
+          name: android81-bundled-real-video-smoke-reports
           path: app/build/reports/real-aviator/
           if-no-files-found: ignore

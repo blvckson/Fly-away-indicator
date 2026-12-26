@@ -6,6 +6,15 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
 
+/**
+ * Bottom edge of the active flight chart. Landscape Aviator places the aircraft
+ * lower in the graph (observed around 0.76–0.78 of screen height); a 0.70 cut
+ * silently discarded those real aircraft samples. Keep the scan above the lower
+ * betting controls while including the full plotted flight path.
+ */
+internal fun flightScanBottomFraction(isLandscape: Boolean): Float =
+    if (isLandscape) 0.86f else 0.52f
+
 data class LiveScreenState(
     val isLive: Boolean,
     val planeScore: Double,
@@ -47,7 +56,7 @@ class LiveScreenDetector {
         val gx0 = (w * if (w > h) 0.19 else 0.04).toInt()
         val gx1 = (w * 0.98).toInt()
         val gy0 = (h * 0.13).toInt()
-        val gy1 = (h * if (w > h) 0.70 else 0.52).toInt()
+        val gy1 = (h * flightScanBottomFraction(isLandscape = w > h)).toInt()
         val cols = max(1, (gx1 - gx0 + step - 1) / step)
         val rows = max(1, (gy1 - gy0 + step - 1) / step)
         val redMask = BooleanArray(cols * rows)

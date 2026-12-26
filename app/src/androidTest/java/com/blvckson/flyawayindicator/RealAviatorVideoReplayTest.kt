@@ -46,7 +46,9 @@ class RealAviatorVideoReplayTest {
         val minimumWarningLeadMs: Long = 350L,
         val maximumWarningLeadMs: Long = 2_000L,
         val videoId: String = "SMOKE",
-        val roundNumber: Int = 1
+        val roundNumber: Int = 1,
+        val markerUncertaintyMs: Long = 1_000L,
+        val markerSource: String = "manual annotation (approx. ±1s)"
     )
 
     private data class ReplayEvent(
@@ -107,7 +109,8 @@ class RealAviatorVideoReplayTest {
         val reportsDir = File(target.filesDir, "test-reports/real-aviator").apply { mkdirs() }
         val summaryFile = File(reportsDir, "emulator-real-video-results.csv")
         val summary = StringBuilder(
-            "recording,layout,source_start_ms,clip_duration_ms,flyaway_markers,red_events,missed_markers," +
+            "video_id,round,recording,layout,source_start_ms,clip_duration_ms,flyaway_markers," +
+                "marker_uncertainty_ms,marker_source,timing_certifiable,red_events,missed_markers," +
                 "extra_red_events,visual_samples,identity_samples,live_round_samples,scoring_samples,raw_report\n"
         )
 
@@ -327,11 +330,25 @@ class RealAviatorVideoReplayTest {
                     resultRows.size == fixture.markersMs.size
                 )
 
-                                summary.append("\"$assetName\",")
-                    .append(fixture.layout).append(',')
+                val timingCertifiable =
+                    fixture.markerUncertaintyMs * 2L <=
+                        (fixture.maximumWarningLeadMs - fixture.minimumWarningLeadMs)
+                val guaranteedMinimumLeadMs =
+                    fixture.minimumWarningLeadMs + fixture.markerUncertaintyMs
+                val guaranteedMaximumLeadMs =
+                    fixture.maximumWarningLeadMs - fixture.markerUncertaintyMs
+                val apparentInWindowCount = warningLeadsCount(resultRows)
+
+                summary.append(fixture.videoId).append(',')
+                    .append(fixture.roundNumber).append(',')
+                    .append("\"$assetName\",")
+                    .append(csv(fixture.layout)).append(',')
                     .append(fixture.sourceStartMs).append(',')
                     .append(clipDuration).append(',')
                     .append(fixture.markersMs.size).append(',')
+                    .append(fixture.markerUncertaintyMs).append(',')
+                    .append(csv(fixture.markerSource)).append(',')
+                    .append(timingCertifiable).append(',')
                     .append(rawRedCount).append(',')
                     .append(missedCount).append(',')
                     .append(extraCount).append(',')
@@ -341,24 +358,38 @@ class RealAviatorVideoReplayTest {
                     .append(scoringSamples).append(',')
                     .append("\"").append(reportFile.absolutePath.replace("\"", "\"\"")).append("\"\n")
 
+                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
+                val timingCertifiable =
+                    fixture.markerUncertaintyMs * 2L <=
+                        (fixture.maximumWarningLeadMs - fixture.minimumWarningLeadMs)
+                val guaranteedMinimumLeadMs =
+                    fixture.minimumWarningLeadMs + fixture.markerUncertaintyMs
+                val guaranteedMaximumLeadMs =
+                    fixture.maximumWarningLeadMs - fixture.markerUncertaintyMs
+                val outOfWindowLeads = if (timingCertifiable) {
+                    warningLeads.filter { it !in guaranteedMinimumLeadMs..guaranteedMaximumLeadMs }
+                } else {
+                    emptyList()
+                }
                 android.util.Log.i(
                     "REAL_AVIATOR_VIDEO_RESULT",
-                    "name=$assetName layout=${fixture.layout} durationMs=$clipDuration " +
-                        "flyawayMarkers=${fixture.markersMs.size} redEvents=$rawRedCount " +
-                        "missed=$missedCount extra=$extraCount visualSamples=$sampleCount"
+                    "videoId=${fixture.videoId} round=${fixture.roundNumber} name=$assetName " +
+                        "layout=${fixture.layout} durationMs=$clipDuration " +
+                        "markers=${fixture.markersMs.size} RED=$rawRedCount missed=$missedCount " +
+                        "extra=$extraCount leadsMs=$warningLeads markerUncertaintyMs=${fixture.markerUncertaintyMs} " +
+                        "timingCertifiable=$timingCertifiable visualSamples=$sampleCount"
                 )
 
-                val warningLeads = resultRows.mapNotNull { it.split(',').getOrNull(4)?.toLongOrNull() }
-                val outOfWindowLeads = warningLeads.filter {
-                    it !in fixture.minimumWarningLeadMs..fixture.maximumWarningLeadMs
-                }
                 if (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
-                    warningLeads.size != fixture.markersMs.size || outOfWindowLeads.isNotEmpty()
+                    warningLeads.size != fixture.markersMs.size ||
+                    (timingCertifiable && outOfWindowLeads.isNotEmpty()) || !timingCertifiable
                 ) {
                     accuracyFailures.add(
                         "$assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
                             "missed=$missedCount, extra=$extraCount, leadsMs=$warningLeads, " +
-                            "requiredLeadMs=${fixture.minimumWarningLeadMs}..${fixture.maximumWarningLeadMs}"
+                            "markerUncertaintyMs=${fixture.markerUncertaintyMs}, " +
+                            "timingCertifiable=$timingCertifiable, " +
+                            "guaranteedLeadWindowMs=$guaranteedMinimumLeadMs..${guaranteedMaximumLeadMs}"
                     )
                 }
 
@@ -388,6 +419,11 @@ class RealAviatorVideoReplayTest {
             mainScenario?.close()
         }
     }
+
+    private fun warningLeadsCount(resultRows: List<String>): Int =
+        resultRows.count { it.split(',').getOrNull(4)?.toLongOrNull()?.let { lead ->
+            lead in 350L..2_000L
+        } == true }
 
     private fun luminanceSamples(bitmap: Bitmap): List<Double> {
         val stepX = (bitmap.width / 64).coerceAtLeast(1)
@@ -524,7 +560,13 @@ class RealAviatorVideoReplayTest {
                     markersMs = longArrayOf(row.getLong("marker_ms")),
                     layout = label,
                     videoId = videoId,
-                    roundNumber = roundNumber
+                    roundNumber = roundNumber,
+                    markerUncertaintyMs = row.optLong("marker_uncertainty_ms", 1_000L)
+                        .coerceAtLeast(0L),
+                    markerSource = row.optString(
+                        "marker_source",
+                        "manual annotation (approx. ±1s)"
+                    )
                 )
             )
         }

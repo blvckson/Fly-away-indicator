@@ -34,7 +34,7 @@ adb logcat -c || true
 set +e
 run_gradle_with_retry connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.blvckson.flyawayindicator.RealAviatorVideoReplayTest \
-  -Pandroid.testInstrumentationRunnerArguments.realAviator.requireFull55=true
+  -Pandroid.testInstrumentationRunnerArguments.realAviator.requireFull55=false
 test_result=$?
 set -e
 

@@ -34,7 +34,9 @@ The nine detected warning leads against independently re-located FLEW AWAY event
 ## Data-quality findings
 
 - A-R08 and C-R11 appear to be the same 2.20x event in overlapping source footage (source times differ by about 27 ms). There are 55 fixture entries, but this is a probable duplicate physical round and must be resolved before claiming 55 unique rounds.
-- C-R40 contains two separate crash/end-screen segments. The expected 1.63x event occurs around 14.015 s into that fixture; the later 10.98x event belongs to C-R41. The original C-R40 marker was about 34.985 s late.
+- C-R32 contains an additional FLEW AWAY cluster at about 17.6–18.2 s (OCR read 1.99x) before its intended 3.42x event around 42 s. C-R36 contains an additional cluster around 10.0–11.8 s (OCR read 125x) before its intended 12.87x event around 47.8 s. C-R38 contains an additional cluster around 29.6–31.2 s (OCR read 55x) before its intended 1.93x event around 47.4 s.
+- C-R40 contains multiple crash/end-screen segments: a 6.29x cluster at the start, the expected 1.63x event around 14.015 s, and a later 10.98x event around 50.2 s (the latter belongs to C-R41). The original C-R40 marker was about 34.985 s late.
+- These multi-event clips are not clean one-round fixtures. The current offline detector proxy does not model the full OCR end/reset/re-arm path, so prior-round events inside a clip can contaminate its per-round score. The 9/55 warning count is therefore a diagnostic baseline, not a final clean 55-round acceptance measurement.
 - The hand annotations have materially larger errors than their stated ±1 second in multiple cases. Timing acceptance must use independently re-located end events, not those old marker values.
 
 ## Predictive-signal generalization check
@@ -53,4 +55,4 @@ The CI replay harness is tightened in this change:
 
 ## Acceptance status
 
-**NOT ACCEPTED.** The 55-clip offline result is 1/55 correctly timed warnings. The latest Android 8.1 CI run (#692) remains a one-round diagnostic smoke run with 0 RED warnings / 1 miss; it is not the full-55 emulator run. The full binary fixture set is available in the working audit environment but is not committed to this Git branch, so repository CI cannot yet execute all 55 on Android without a no-user-upload way to stage that binary pack.
+**NOT ACCEPTED.** The initial 55-entry offline proxy shows 1/55 warnings in the 350–2,000 ms target window, but clip contamination and the probable duplicate mean that figure is not yet a clean final score. Android 8.1 run #693 passed its build and one-clip smoke harness; its report recorded 37 visual samples, 64 acquired ImageReader frames, 64 processed detector frames, 0 pipeline errors, 0 RED warnings and 1 missed marker. This verifies that the capture counters now work, not that warning prediction works. It is not the full-55 emulator run. The full binary fixture set remains available in the working audit environment but is not committed to this Git branch, so CI cannot yet execute all 55 without a no-user-upload way to stage the binary pack.

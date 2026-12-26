@@ -83,13 +83,19 @@ try:
         except KeyError:
             fail(f"Full-round fixture archive is missing {manifest_path}.")
 
+        csv_manifest_path = ROOT + "manifest.csv"
+        if csv_manifest_path not in bundle.namelist():
+            fail(f"Full-round fixture archive is missing {csv_manifest_path}.")
+
         if not isinstance(manifest, list) or len(manifest) != 55:
             count = len(manifest) if isinstance(manifest, list) else "invalid"
             fail(f"Expected 55 manifest rows; found {count}.")
 
         counts: Counter[str] = Counter()
+        rounds_by_video: dict[str, set[int]] = {}
         unique_rounds: set[tuple[str, int]] = set()
         clip_paths: set[str] = set()
+        timing_certifiable_count = 0
 
         for row in manifest:
             if not isinstance(row, dict):
@@ -98,6 +104,7 @@ try:
             try:
                 round_number = int(row.get("round", -1))
                 marker_ms = int(row.get("marker_ms", -1))
+                uncertainty_ms = int(row.get("marker_uncertainty_ms", -1))
                 duration_ms = round(float(row.get("clip_duration_s", 0.0)) * 1000)
             except (TypeError, ValueError):
                 fail(f"Invalid numeric annotation in manifest row: {row!r}.")
@@ -109,6 +116,15 @@ try:
                 fail(f"Duplicate round annotation in manifest: {video_id}-R{round_number}.")
             unique_rounds.add(key)
             counts[video_id] += 1
+            rounds_by_video.setdefault(video_id, set()).add(round_number)
+
+            if uncertainty_ms < 0 or uncertainty_ms > 5_000:
+                fail(
+                    f"Invalid marker uncertainty for {video_id}-R{round_number}: "
+                    f"{uncertainty_ms}ms."
+                )
+            if 2 * uncertainty_ms <= (2_000 - 350):
+                timing_certifiable_count += 1
 
             relative = str(row.get("clip", ""))
             relative_path = Path(relative)
@@ -144,6 +160,16 @@ try:
                 f"found {dict(counts)}."
             )
 
+        expected_rounds = {
+            video_id: set(range(1, count + 1))
+            for video_id, count in EXPECTED_VIDEO_COUNTS.items()
+        }
+        if rounds_by_video != expected_rounds:
+            fail(
+                "Expected consecutive round numbers without gaps for each source; "
+                f"found { {key: sorted(value) for key, value in rounds_by_video.items()} }."
+            )
+
         mp4_entries = {
             name for name in bundle.namelist()
             if name.startswith(ROOT + "rounds/") and name.lower().endswith(".mp4")
@@ -161,6 +187,8 @@ except zipfile.BadZipFile:
     fail(f"Fixture archive is not a valid ZIP: {ARCHIVE.as_posix()}.")
 
 print(
-    "Validated full Aviator fixture pack: 55 unique rounds "
-    "(A=10, B=4, C=41); all MP4 files present, size-checked and ZIP CRC-checked."
+    "Validated full Aviator fixture pack: 55 unique consecutive rounds "
+    "(A=10, B=4, C=41); all 55 MP4 files present and size-checked; "
+    f"ZIP CRC clean; {timing_certifiable_count}/55 annotations precise enough "
+    "to certify the 350–2,000 ms warning window."
 )

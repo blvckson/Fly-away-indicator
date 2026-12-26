@@ -36,4 +36,10 @@ Warning acceptance (still NOT MET):
 Important annotation limitation:
 The current fixture marker timestamps were manually marked at approximately ±1 second. That uncertainty is too large to certify a 350 ms timing boundary. Before claiming timing acceptance, the FLEW AWAY frame must be re-annotated frame-by-frame (or independently confirmed by OCR), and marker uncertainty must be included in reports.
 
+Replay timing-report interpretation:
+- Each manifest row preserves marker_uncertainty_ms and marker_source.
+- The Android summary reports apparent_in_window for diagnostic comparison, separately from timing_certifiable.
+- A timing window is certifiable only when the marker uncertainty leaves a non-empty guaranteed interval inside 350–2,000 ms.
+- The current hand-marked ±1,000 ms markers therefore produce 0/55 timing-certifiable annotations. They can measure round coverage and expose detector behaviour, but cannot prove the agreed 350 ms timing boundary. Re-annotate each FLEW AWAY frame precisely before timing acceptance.
+
 The current branch still does not claim improved warning accuracy or 100% acceptance. The four parts only unblock a genuine Android 8.1 replay; they do not change production warning logic.

@@ -44,7 +44,7 @@ adb logcat -d -v raw -s REAL_AVIATOR_VIDEO_RESULT:I REAL_AVIATOR_SMOKE_ONLY:W \
 adb logcat -d -v raw -s REAL_AVIATOR_SUMMARY:I \
   > app/build/reports/real-aviator/summary.csv || true
 if [[ ! -s app/build/reports/real-aviator/result-lines.txt ]]; then
-  printf '%s\\n' "No real-video result lines found; inspect android-logcat.txt." \
+  printf '%s\n' "No real-video result lines found; inspect android-logcat.txt." \
     > app/build/reports/real-aviator/result-lines.txt
 fi
 

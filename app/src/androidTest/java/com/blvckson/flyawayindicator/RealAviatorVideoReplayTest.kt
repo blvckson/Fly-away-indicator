@@ -452,8 +452,8 @@ class RealAviatorVideoReplayTest {
         } catch (failure: Throwable) {
             // Export partial state even when playback/rendering or the detector
             // assertion fails. An absent summary must never hide a failed replay.
-            val failureRow = "RUN_STATUS,FAILED,events=${events.size}," +
-                "visualSamples=${visualSamples.size},reason=${failure.javaClass.simpleName}\n"
+            val failureRow = "RUN_STATUS,FAILED,replayEvents=${events.size}," +
+                "reason=${failure.javaClass.simpleName}\n"
             val partialSummary = summary.toString() + failureRow
             summaryFile.writeText(partialSummary)
             partialSummary.lineSequence().forEach { line ->

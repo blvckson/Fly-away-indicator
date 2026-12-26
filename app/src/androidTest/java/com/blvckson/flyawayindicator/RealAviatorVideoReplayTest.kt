@@ -297,8 +297,11 @@ class RealAviatorVideoReplayTest {
                             "gameViewportMean=$gameMean gameViewportSpread=$gameSpread " +
                             "file=${screenshotFile.absolutePath}"
                     )
-                    val minimumViewportMean = if (fixture.diagnosticOnly) 0.01 else 0.035
-                    val minimumViewportSpread = if (fixture.diagnosticOnly) 0.008 else 0.025
+                    // Use the same visible-gameplay requirement for smoke and full
+                    // fixtures. A permissive smoke threshold allowed a nearly black
+                    // TextureView surface to pass as a successful real-video replay.
+                    val minimumViewportMean = 0.035
+                    val minimumViewportSpread = 0.025
                     // Always preserve the visible-screen thumbnail before asserting,
                     // so a future blank-frame regression remains diagnosable in CI.
                     val thumbnail = Bitmap.createScaledBitmap(visibleScreen, 72, 128, true)

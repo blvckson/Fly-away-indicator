@@ -39,12 +39,27 @@ test_result=$?
 set -e
 
 adb logcat -d -v threadtime > app/build/reports/real-aviator/android-logcat.txt || true
-adb logcat -d -v raw -s REAL_AVIATOR_VIDEO_RESULT:I \
+adb logcat -d -v raw -s REAL_AVIATOR_VIDEO_RESULT:I REAL_AVIATOR_SMOKE_ONLY:W \
   > app/build/reports/real-aviator/result-lines.txt || true
 adb logcat -d -v raw -s REAL_AVIATOR_SUMMARY:I \
   > app/build/reports/real-aviator/summary.csv || true
 if [[ ! -s app/build/reports/real-aviator/result-lines.txt ]]; then
-  printf '%s\n' "No REAL_AVIATOR_VIDEO_RESULT lines found; inspect android-logcat.txt." \
+  printf '%s\\n' "No real-video result lines found; inspect android-logcat.txt." \
     > app/build/reports/real-aviator/result-lines.txt
 fi
+
+# Put the one-clip diagnostic result directly in the Actions run summary.
+# This is intentionally not a 55-round acceptance report.
+{
+  echo "### Android 8.1 bundled real-video smoke"
+  echo
+  echo "**Scope:** one repository-bundled real gameplay excerpt; diagnostic only, not 55-round acceptance."
+  echo
+  echo "#### Detector result"
+  sed 's/^/    /' app/build/reports/real-aviator/result-lines.txt
+  echo
+  echo "#### CSV summary"
+  sed 's/^/    /' app/build/reports/real-aviator/summary.csv
+} >> "$GITHUB_STEP_SUMMARY"
+
 exit "$test_result"

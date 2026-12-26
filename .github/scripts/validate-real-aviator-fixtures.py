@@ -2,6 +2,8 @@
 """Validate the full 55-round replay pack, accepting one ZIP or four uploadable parts."""
 
 from collections import Counter
+import csv
+import io
 import json
 import os
 from pathlib import Path
@@ -90,6 +92,24 @@ try:
         if not isinstance(manifest, list) or len(manifest) != 55:
             count = len(manifest) if isinstance(manifest, list) else "invalid"
             fail(f"Expected 55 manifest rows; found {count}.")
+
+        try:
+            csv_text = bundle.read(csv_manifest_path).decode("utf-8-sig")
+            csv_rows = list(csv.DictReader(io.StringIO(csv_text)))
+        except (UnicodeDecodeError, csv.Error) as error:
+            fail(f"Could not parse {csv_manifest_path}: {error}.")
+        if len(csv_rows) != len(manifest):
+            fail(
+                f"JSON/CSV manifest row count differs: JSON={len(manifest)}, "
+                f"CSV={len(csv_rows)}."
+            )
+        for index, (json_row, csv_row) in enumerate(zip(manifest, csv_rows), start=1):
+            for field in ("video_id", "round", "clip", "marker_ms", "marker_uncertainty_ms"):
+                if str(json_row.get(field, "")) != str(csv_row.get(field, "")):
+                    fail(
+                        f"JSON/CSV manifest mismatch at row {index}, field {field}: "
+                        f"{json_row.get(field)!r} != {csv_row.get(field)!r}."
+                    )
 
         counts: Counter[str] = Counter()
         rounds_by_video: dict[str, set[int]] = {}

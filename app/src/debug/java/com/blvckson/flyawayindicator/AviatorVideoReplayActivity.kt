@@ -306,6 +306,13 @@ class AviatorVideoReplayActivity : Activity() {
         if (!automatedVideoPath.isNullOrBlank()) {
             val testVideo = java.io.File(automatedVideoPath)
             automatedReportPath = intent.getStringExtra(EXTRA_TEST_REPORT_PATH)
+            // The status/control panel contains words such as FLEW AWAY. Hide it
+            // before the capture service can mistake test UI for game evidence.
+            if (!automatedReportPath.isNullOrBlank()) {
+                controls.visibility = View.GONE
+                statusText.text = ""
+                summaryText.text = ""
+            }
             recordingName = testVideo.name
             redPositions.clear()
             visualSamples.clear()
@@ -321,7 +328,9 @@ class AviatorVideoReplayActivity : Activity() {
             lastVisualVideoMs = Long.MIN_VALUE
             playbackAnchors.clear()
             if (testVideo.isFile && testVideo.length() > 0L) {
-                statusText.text = "Loading real recording ${testVideo.name}…"
+                if (automatedReportPath.isNullOrBlank()) {
+                    statusText.text = "Loading real recording ${testVideo.name}…"
+                }
                 video.setVideoPath(testVideo.absolutePath)
             } else {
                 val message = "Real-video fixture is missing or empty: ${testVideo.absolutePath}"
@@ -402,17 +411,36 @@ class AviatorVideoReplayActivity : Activity() {
             player.isLooping = false
             player.setVolume(1f, 1f)
             videoReady = true
-            videoStarted = true
+            videoStarted = false
             redLatched = false
             playbackAnchors.clear()
-            video.start()
-            statusText.text =
-                "$recordingName · normal-speed replay · pause on FLEW AWAY, then mark it."
-            updateSummary(null)
-            handler.removeCallbacks(playbackTicker)
-            handler.post(playbackTicker)
-            scheduleHideControls()
-            publishAutomatedReplayEvent("STARTED", "durationMs=${video.duration}", video.duration.toLong())
+            val automated = !automatedReportPath.isNullOrBlank()
+            if (automated) {
+                // Android 8.1 shows an immersive-mode hint when this Activity first
+                // takes over the screen. Keep playback paused with all test controls
+                // hidden until the hint has disappeared, so OCR sees only game frames.
+                controls.visibility = View.GONE
+                statusText.text = ""
+                summaryText.text = ""
+                handler.postDelayed({
+                    if (isFinishing || isDestroyed || !videoReady) return@postDelayed
+                    playbackAnchors.clear()
+                    videoStarted = true
+                    video.start()
+                    handler.removeCallbacks(playbackTicker)
+                    handler.post(playbackTicker)
+                    publishAutomatedReplayEvent("STARTED", "durationMs=${video.duration}", video.duration.toLong())
+                }, 3_500L)
+            } else {
+                videoStarted = true
+                video.start()
+                statusText.text =
+                    "$recordingName · normal-speed replay · pause on FLEW AWAY, then mark it."
+                updateSummary(null)
+                handler.removeCallbacks(playbackTicker)
+                handler.post(playbackTicker)
+                scheduleHideControls()
+            }
         }
         video.setOnCompletionListener {
             handler.removeCallbacks(playbackTicker)

@@ -152,7 +152,7 @@ class AviatorTextVerifier {
                             lastResult = "Waiting for live chart multiplier"
                         }
                     }
-                    if (BuildConfig.DEBUG) {
+                    if (android.util.Log.isLoggable("AviatorTextVerifier", android.util.Log.DEBUG)) {
                         val ocrMs = SystemClock.elapsedRealtime() - inspectionStartedAt
                         val safeText = normalizedText.take(140)
                         android.util.Log.d(
@@ -175,7 +175,7 @@ class AviatorTextVerifier {
                         verifiedUntil = 0L
                     }
                     lastResult = "Chart multiplier OCR unavailable; retaining recent confirmation briefly"
-                    if (BuildConfig.DEBUG) {
+                    if (android.util.Log.isLoggable("AviatorTextVerifier", android.util.Log.DEBUG)) {
                         android.util.Log.w(
                             "AviatorTextVerifier",
                             "OCR failed after " +

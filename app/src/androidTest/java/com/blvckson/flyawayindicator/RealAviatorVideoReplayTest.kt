@@ -151,7 +151,7 @@ class RealAviatorVideoReplayTest {
             SystemClock.sleep(800L)
 
             for (fixture in fixtures) {
-                val assetName = fixture.asset.substringAfterLast('/').removeSuffix(".b64")
+                val assetName = fixture.asset.substringAfterLast('/').removeSuffix(".parts").removeSuffix(".b64")
                 val inputFile = copyAsset(instrumentation.context, fixture.asset, File(target.cacheDir, "real-aviator"))
                 // Reject truncated fixture clips before playback. Android 8.1 otherwise
                 // reports only opaque MEDIA_ERROR_UNKNOWN for an unreadable MP4.
@@ -551,10 +551,10 @@ class RealAviatorVideoReplayTest {
             // fallback; the full 55-round pack is required for full validation.
             return listOf(
                 Fixture(
-                    "real_aviator/B_R01_12p75x_smoke.mp4.b64",
+                    "real_aviator/B_R01_12p75x_smoke.mp4.parts",
                     0L,
                     longArrayOf(9_800L),
-                    "portrait-real-gameplay-180x320",
+                    "portrait-real-gameplay-144x256",
                     videoId = "B",
                     roundNumber = 1,
                     markerUncertaintyMs = 100L,
@@ -667,16 +667,30 @@ class RealAviatorVideoReplayTest {
         if (directFile.isAbsolute && directFile.isFile) return directFile
         destinationDir.mkdirs()
         val assetName = asset.substringAfterLast('/')
-        val isBase64Asset = assetName.endsWith(".b64")
-        val destinationName = if (isBase64Asset) assetName.removeSuffix(".b64") else assetName
+        val isSplitBase64Asset = asset.endsWith(".parts")
+        val isBase64Asset = isSplitBase64Asset || assetName.endsWith(".b64")
+        val destinationName = assetName.removeSuffix(".parts").removeSuffix(".b64")
         val destination = File(destinationDir, destinationName)
-        context.assets.open(asset).use { input ->
-            if (isBase64Asset) {
-                val encoded = String(input.readBytes(), Charsets.US_ASCII)
-                val decoded = Base64.decode(encoded, Base64.DEFAULT)
-                destination.outputStream().use { output -> output.write(decoded) }
-            } else {
-                destination.outputStream().use { output -> input.copyTo(output) }
+        if (isSplitBase64Asset) {
+            // Keep each checked-in text part small enough for the repository contents
+            // API while decoding back to one real H.264 MP4 before Android playback.
+            val encoded = (0..3).joinToString("") { partIndex ->
+                val partPath = "$asset/part%02d.txt".format(partIndex)
+                context.assets.open(partPath).use { input ->
+                    String(input.readBytes(), Charsets.US_ASCII)
+                }
+            }
+            val decoded = Base64.decode(encoded, Base64.DEFAULT)
+            destination.outputStream().use { output -> output.write(decoded) }
+        } else {
+            context.assets.open(asset).use { input ->
+                if (isBase64Asset) {
+                    val encoded = String(input.readBytes(), Charsets.US_ASCII)
+                    val decoded = Base64.decode(encoded, Base64.DEFAULT)
+                    destination.outputStream().use { output -> output.write(decoded) }
+                } else {
+                    destination.outputStream().use { output -> input.copyTo(output) }
+                }
             }
         }
         assertTrue("Test video was empty or missing after asset extraction: $asset", destination.isFile && destination.length() > 1_000L)

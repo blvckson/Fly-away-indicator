@@ -38,19 +38,25 @@ class AviatorTextVerifier {
         lastResultAt = now
         val inspectionStartedAt = SystemClock.elapsedRealtime()
 
-        val landscape = frame.width > frame.height
-        // OCR only the active multiplier/title zone. This avoids reading playback
-        // controls, bet panels, Android immersive-mode hints and our own overlay text.
-        val left = (frame.width * (if (landscape) 0.18f else 0.12f)).toInt().coerceIn(0, frame.width - 1)
-        val top = (frame.height * (if (landscape) 0.14f else 0.14f)).toInt().coerceIn(0, frame.height - 1)
-        val right = (frame.width * (if (landscape) 0.90f else 0.88f)).toInt().coerceIn(left + 1, frame.width)
-        val bottom = (frame.height * (if (landscape) 0.72f else 0.52f)).toInt().coerceIn(top + 1, frame.height)
+        val frameWidth = frame.width
+        val frameHeight = frame.height
+        val landscape = frameWidth > frameHeight
+        // The portrait multiplier sits around the upper-middle chart (about 0.30–0.40
+        // of screen height). Use a focused crop instead of spending OCR time on the
+        // header, betting controls and the app's own overlay.
+        val cropPolicy = AviatorOcrCropPolicy.forFrame(frameWidth, frameHeight)
+        val left = (frameWidth * cropPolicy.left).toInt().coerceIn(0, frameWidth - 1)
+        val top = (frameHeight * cropPolicy.top).toInt().coerceIn(0, frameHeight - 1)
+        val right = (frameWidth * cropPolicy.right).toInt().coerceIn(left + 1, frameWidth)
+        val bottom = (frameHeight * cropPolicy.bottom).toInt().coerceIn(top + 1, frameHeight)
         var crop: Bitmap? = null
         var enlarged: Bitmap? = null
         try {
             crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
-            // 640 px keeps chart multipliers legible but reduces ML Kit latency.
-            val scale = minOf(2.0, 640.0 / max(crop.width, crop.height).toDouble())
+            // Portrait OCR needs fewer pixels than the old 640x531 full-chart crop:
+            // the multiplier remains legible while ML Kit has substantially less work.
+            val maxOcrDimension = if (landscape) 640.0 else 512.0
+            val scale = minOf(2.0, maxOcrDimension / max(crop.width, crop.height).toDouble())
             enlarged = Bitmap.createScaledBitmap(
                 crop,
                 (crop.width * scale).toInt().coerceAtLeast(2),
@@ -72,6 +78,16 @@ class AviatorTextVerifier {
                         (normalizedText.contains("waiting") && normalizedText.contains("next round"))
 
                     val bitmap = enlarged
+                    // Keep a short line/box trace so the next emulator run tells us
+                    // whether ML Kit sees the multiplier but rejects its location/ink.
+                    val lineDiagnostics = result.textBlocks.asSequence()
+                        .flatMap { it.lines.asSequence() }
+                        .take(8)
+                        .joinToString("|") { line ->
+                            val box = line.boundingBox
+                            "${line.text.replace(Regex("\\s+"), " ").take(28)}@" +
+                                "${box?.left},${box?.top},${box?.right},${box?.bottom}"
+                        }
                     var whiteChartMultiplier = false
                     var redChartMultiplier = false
                     var multiplierLines = 0
@@ -93,7 +109,7 @@ class AviatorTextVerifier {
                                 val nx = centerX / frame.width.toFloat()
                                 val ny = centerY / frame.height.toFloat()
                                 val inChart = nx in 0.20f..0.80f &&
-                                    if (landscape) ny in 0.22f..0.78f else ny in 0.16f..0.52f
+                                    if (landscape) ny in 0.22f..0.78f else ny in 0.15f..0.52f
                                 if (!inChart) continue
                                 chartMultiplierLines++
 
@@ -158,12 +174,14 @@ class AviatorTextVerifier {
                         val safeText = normalizedText.take(140)
                         android.util.Log.d(
                             "AviatorTextVerifier",
-                            "ocrMs=$ocrMs crop=${enlarged?.width}x${enlarged?.height} " +
+                            "ocrMs=$ocrMs source=${frameWidth}x${frameHeight} " +
+                                "cropPx=$left,$top,$right,$bottom input=${enlarged?.width}x${enlarged?.height} " +
+                                "scale=${String.format(Locale.US, "%.3f", scale)} " +
                                 "multiplierLines=$multiplierLines chartLines=$chartMultiplierLines " +
                                 "white=$whiteChartMultiplier red=$redChartMultiplier " +
                                 "verifiedForMs=${(verifiedUntil - System.currentTimeMillis()).coerceAtLeast(0L)} " +
                                 "endForMs=${(endedUntil - System.currentTimeMillis()).coerceAtLeast(0L)} " +
-                                "text=\"$safeText\" status=$lastResult"
+                                "lines=\"${lineDiagnostics.take(240)}\" text=\"$safeText\" status=$lastResult"
                         )
                     }
                 }

@@ -554,7 +554,7 @@ class RealAviatorVideoReplayTest {
                     "real_aviator/B_R01_12p75x_smoke.mp4.b64",
                     0L,
                     longArrayOf(9_800L),
-                    "portrait-real-gameplay-240x426",
+                    "portrait-real-gameplay-180x320",
                     videoId = "B",
                     roundNumber = 1,
                     markerUncertaintyMs = 100L,

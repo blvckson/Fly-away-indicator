@@ -39,17 +39,18 @@ class AviatorTextVerifier {
         val inspectionStartedAt = SystemClock.elapsedRealtime()
 
         val landscape = frame.width > frame.height
-        val left = (frame.width * (if (landscape) 0.18f else 0.10f)).toInt().coerceIn(0, frame.width - 1)
-        val top = (frame.height * (if (landscape) 0.12f else 0.08f)).toInt().coerceIn(0, frame.height - 1)
-        val right = (frame.width * 0.90f).toInt().coerceIn(left + 1, frame.width)
-        val bottom = (frame.height * (if (landscape) 0.70f else 0.78f)).toInt().coerceIn(top + 1, frame.height)
+        // OCR only the active multiplier/title zone. This avoids reading playback
+        // controls, bet panels, Android immersive-mode hints and our own overlay text.
+        val left = (frame.width * (if (landscape) 0.18f else 0.12f)).toInt().coerceIn(0, frame.width - 1)
+        val top = (frame.height * (if (landscape) 0.14f else 0.14f)).toInt().coerceIn(0, frame.height - 1)
+        val right = (frame.width * (if (landscape) 0.90f else 0.88f)).toInt().coerceIn(left + 1, frame.width)
+        val bottom = (frame.height * (if (landscape) 0.72f else 0.52f)).toInt().coerceIn(top + 1, frame.height)
         var crop: Bitmap? = null
         var enlarged: Bitmap? = null
         try {
             crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
-            // A 720 px long edge retains readable multiplier glyphs while reducing
-            // ML Kit latency on Android 8.1 devices and emulators.
-            val scale = minOf(2.0, 720.0 / max(crop.width, crop.height).toDouble())
+            // 640 px keeps chart multipliers legible but reduces ML Kit latency.
+            val scale = minOf(2.0, 640.0 / max(crop.width, crop.height).toDouble())
             enlarged = Bitmap.createScaledBitmap(
                 crop,
                 (crop.width * scale).toInt().coerceAtLeast(2),

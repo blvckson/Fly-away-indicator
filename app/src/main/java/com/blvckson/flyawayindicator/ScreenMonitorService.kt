@@ -106,6 +106,7 @@ class ScreenMonitorService : Service() {
     private val indicatorChanges=ArrayDeque<Pair<Long,Double>>()
     private val indicatorBaseline=ArrayDeque<Double>()
     private var indicatorRoundActive=false
+    private var indicatorRoundArmSource="none"
     private var indicatorLiveHits=0
     private var indicatorLiveSinceMs=0L
     private var indicatorNoLiveSinceMs=0L
@@ -122,6 +123,10 @@ class ScreenMonitorService : Service() {
     private var lastPlaneDx=0f
     private var lastPlaneDy=0f
     private var lastPlaneObservedAtMs=0L
+    // Actual ImageReader and frame-processing counters; indicatorFrames is a separate post-arm metric.
+    private var captureFrames=0L
+    private var processedFrames=0L
+    private var framePipelineErrors=0L
 
     override fun onCreate(){
         super.onCreate()
@@ -172,9 +177,13 @@ class ScreenMonitorService : Service() {
         val m=resources.displayMetrics
         val w=m.widthPixels
         val h=m.heightPixels
+        captureFrames=0L
+        processedFrames=0L
+        framePipelineErrors=0L
         reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
         reader!!.setOnImageAvailableListener({ir->
             val image=ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+            captureFrames++
             try{
                 val p=image.planes[0]
                 val row=p.rowStride
@@ -188,12 +197,14 @@ class ScreenMonitorService : Service() {
                 updateLivePreview(frame)
                 processFrame(frame,w,h,m.densityDpi)
                 frame.recycle()
-            }catch(_:Throwable){}finally{image.close()}
+            }catch(_:Throwable){framePipelineErrors++}finally{image.close()}
         },handler)
         projection?.createVirtualDisplay("FlyAwayAnalysis",w,h,m.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler)
     }
 
     private fun processFrame(frame:Bitmap,w:Int,h:Int,density:Int){
+        processedFrames++
+        val frameProcessingStartedAtMs=SystemClock.elapsedRealtime()
         textVerifier.inspect(frame)
         val state=detector.inspect(frame)
         val frameNowMs=SystemClock.elapsedRealtime()
@@ -253,6 +264,7 @@ class ScreenMonitorService : Service() {
         if(endConfirmed){
             detector.reset()
             indicatorRoundActive=false
+            indicatorRoundArmSource="none"
             indicatorLiveHits=0
             indicatorLiveSinceMs=0L
             indicatorNoLiveSinceMs=0L
@@ -276,14 +288,15 @@ class ScreenMonitorService : Service() {
             // Accept either a verified white multiplier in the chart or a
             // continuous moving-aircraft track. OCR gets a grace window for brief
             // misses; static red UI elements cannot arm a round by themselves.
+            // AviatorTextVerifier has already required a white multiplier-shaped
+            // text line in the active chart region. Do not gate that independent OCR
+            // confirmation again on the red-plane/scene detector: those are the exact
+            // signals that can be absent in very short rounds and in some layouts.
+            val textLive=textVerifier.isVerified()
+            // When OCR is temporarily unavailable, retain the stricter fallback:
+            // a mature, continuous track of an actually moving aircraft plus chart scene.
             val landscapeLayout=w>h
             val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
-            val textLive=textVerifier.isVerified() &&
-                state.multiplierVisualScore>=chartAppearanceFloor &&
-                state.sceneScore>=0.08
-            // OCR is the strongest round-start anchor, but it can miss fast rounds.
-            // The fallback therefore requires a continuous upward/right aircraft
-            // track, not merely a red component or a changing promotional graphic.
             val movingAircraftLive=state.isLive &&
                 state.sceneScore>=0.16 &&
                 state.planeScore>=0.08 &&
@@ -296,8 +309,17 @@ class ScreenMonitorService : Service() {
                 indicatorNoLiveSinceMs=0L
                 if(indicatorLiveSinceMs==0L) indicatorLiveSinceMs=nowMs
 
-                if(!indicatorRoundActive && nowMs>=indicatorEndCooldownUntil &&
-                    indicatorLiveHits>=2 && nowMs-indicatorLiveSinceMs>=400L){
+                val shouldArmRound=IndicatorRoundArmingPolicy.shouldArm(
+                    verifiedChartMultiplier=textLive,
+                    movingAircraftLive=movingAircraftLive,
+                    stableMovingSamples=indicatorLiveHits,
+                    movingCandidateSinceMs=indicatorLiveSinceMs,
+                    nowMs=nowMs,
+                    endConfirmed=endConfirmed,
+                    endCooldownUntilMs=indicatorEndCooldownUntil
+                )
+                if(!indicatorRoundActive && shouldArmRound){
+                    indicatorRoundArmSource=if(textLive) "ocr_chart_multiplier" else "tracked_aircraft"
                     // A new round receives a fresh, time-normalized baseline.
                     indicatorRoundActive=true
                     indicatorRoundStartedAtMs=nowMs
@@ -340,6 +362,20 @@ class ScreenMonitorService : Service() {
             }
         }
 
+        // Diagnostic flags report the current gate separately from the one-per-round
+        // warning latch. These values are emitted only by debug builds.
+        var diagnosticPreEvidence = false
+        var diagnosticStrongVisualSurge = false
+        var diagnosticStrongShortRoundSignal = false
+        var diagnosticTerminalMotionSurge = false
+        var diagnosticLateFlightRegion = false
+        var diagnosticUpRightEvidence = false
+        var diagnosticBaselineReady = false
+        var diagnosticAboveRoundBaseline = false
+        var diagnosticEvidenceCount = 0
+        var diagnosticPairedEvidence = false
+        var diagnosticRoundElapsedMs = 0L
+
         if(indicatorRoundActive && indicatorMetricSample){
             indicatorFrames++
             val indicatorTrend=changeTrend(indicatorChanges,nowMs)
@@ -373,6 +409,9 @@ class ScreenMonitorService : Service() {
                 aboveRoundBaseline &&
                 baselineRise>=0.055 &&
                 candidate>=max(0.25,indicatorBaselineScore*1.40)
+            diagnosticStrongVisualSurge = strongVisualSurge
+            diagnosticBaselineReady = baselineReady
+            diagnosticAboveRoundBaseline = aboveRoundBaseline
 
             // The trajectory endpoint is layout-aware. Portrait Aviator charts
             // place the aircraft inside a narrower upper-right flight region.
@@ -383,13 +422,16 @@ class ScreenMonitorService : Service() {
                 (state.planeY<=h*(if(portraitLayout) 0.18f else 0.16f) &&
                     state.planeX>=w*0.55f)
             )
+            diagnosticLateFlightRegion = lateFlightRegion
             // Direction is now part of the warning gate. Previously this signal was
             // calculated but never used, allowing stationary red shapes to qualify.
             val upRightEvidence=lastPlaneDx>=w*0.001f &&
                 lastPlaneDy<=h*0.003f &&
                 lastMove>=0.045 &&
                 state.planeMotionScore>=0.35
+            diagnosticUpRightEvidence = upRightEvidence
             val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
+            diagnosticRoundElapsedMs = roundElapsedMs
             val shortFlightRegion=planePresent &&
                 state.planeX>=w*0.56f && state.planeY<=h*0.46f
             val strongShortRoundSignal=roundElapsedMs>=900L &&
@@ -398,17 +440,22 @@ class ScreenMonitorService : Service() {
                 evidenceCount>=3 && pairedEvidence &&
                 shortFlightRegion && central>=0.12 &&
                 movementEvidence && upRightEvidence
+            diagnosticStrongShortRoundSignal = strongShortRoundSignal
 
             val terminalMotionSurge=lateFlightRegion && upRightEvidence &&
                 indicatorTrend>=0.45 &&
                 indicatorPreScore>=0.24 &&
                 evidenceCount>=2 && pairedEvidence
+            diagnosticTerminalMotionSurge = terminalMotionSurge
+            diagnosticEvidenceCount = evidenceCount
+            diagnosticPairedEvidence = pairedEvidence
 
             val preEvidence=(strongVisualSurge &&
                 indicatorPreScore>=0.26 &&
                 evidenceCount>=3 && pairedEvidence &&
                 lateFlightRegion && upRightEvidence) ||
                 strongShortRoundSignal || terminalMotionSurge
+            diagnosticPreEvidence = preEvidence
 
             if(preEvidence){
                 indicatorRoundHadActivity=true
@@ -430,6 +477,7 @@ class ScreenMonitorService : Service() {
             if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=1600L){
                 detector.reset()
                 indicatorRoundActive=false
+                indicatorRoundArmSource="none"
                 indicatorLiveHits=0
                 indicatorLiveSinceMs=0L
                 indicatorNoLiveSinceMs=0L
@@ -516,8 +564,8 @@ class ScreenMonitorService : Service() {
             // Keep this instrumentation debug-only so production capture is unaffected.
             if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
                 val debugChartFloor = if (w > h) 0.008 else 0.07
-                val debugTextLive = textVerifier.isVerified() &&
-                    state.multiplierVisualScore >= debugChartFloor && state.sceneScore >= 0.08
+                // Keep telemetry aligned with the production OCR-first arming policy.
+                val debugTextLive = textVerifier.isVerified()
                 val debugMovingAircraftLive = state.isLive &&
                     state.sceneScore >= 0.16 &&
                     state.planeScore >= 0.08 &&
@@ -573,6 +621,9 @@ class ScreenMonitorService : Service() {
                         } ?: 0)
                         .putExtra("liveConfidence", state.sceneScore)
                         .putExtra("identityConfirmed", textVerifier.isVerified())
+                        .putExtra("ocrLiveCandidate", debugTextLive)
+                        .putExtra("movingAircraftLiveCandidate", debugMovingAircraftLive)
+                        .putExtra("roundArmSource", indicatorRoundArmSource)
                         .putExtra("planeScore", state.planeScore)
                         .putExtra("sceneScore", state.sceneScore)
                         .putExtra("multiplierVisualScore", state.multiplierVisualScore)
@@ -583,7 +634,19 @@ class ScreenMonitorService : Service() {
                         .putExtra("baselineScore", indicatorBaselineScore)
                         .putExtra("candidate", debugCandidate)
                         .putExtra("independentSignals", debugIndependentSignals)
-                        .putExtra("preEvidence", indicatorPreDetected)
+                        // The current raw gate and the latched RED state are separate.
+                        .putExtra("preEvidence", diagnosticPreEvidence)
+                        .putExtra("warningLatched", indicatorPreDetected)
+                        .putExtra("strongVisualSurge", diagnosticStrongVisualSurge)
+                        .putExtra("strongShortRoundSignal", diagnosticStrongShortRoundSignal)
+                        .putExtra("terminalMotionSurge", diagnosticTerminalMotionSurge)
+                        .putExtra("lateFlightRegion", diagnosticLateFlightRegion)
+                        .putExtra("upRightEvidence", diagnosticUpRightEvidence)
+                        .putExtra("baselineReady", diagnosticBaselineReady)
+                        .putExtra("aboveRoundBaseline", diagnosticAboveRoundBaseline)
+                        .putExtra("evidenceCount", diagnosticEvidenceCount)
+                        .putExtra("pairedEvidence", diagnosticPairedEvidence)
+                        .putExtra("gateRoundElapsedMs", diagnosticRoundElapsedMs)
                         .putExtra("preHold", preHold)
                         .putExtra("warningScoringActive", indicatorRoundActive)
                         .putExtra("warningPathReady", indicatorRoundActive && debugBaselineReady)
@@ -597,7 +660,10 @@ class ScreenMonitorService : Service() {
                         .putExtra("requiredConfirmations", 2)
                         .putExtra("smoothedPreScore", indicatorPreScore)
                         .putExtra("baselineRise", debugCandidate - indicatorBaselineScore)
-                        .putExtra("processedFrames", indicatorFrames.toLong())
+                        .putExtra("captureFrames", captureFrames)
+                        .putExtra("processedFrames", processedFrames)
+                        .putExtra("captureFrameErrors", framePipelineErrors)
+                        .putExtra("frameProcessingMs", (SystemClock.elapsedRealtime() - frameProcessingStartedAtMs).coerceAtLeast(0L))
                 )
             }
         }

@@ -8,7 +8,6 @@ import android.content.IntentFilter
 import android.database.Cursor
 import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.net.Uri
@@ -118,6 +117,8 @@ class AviatorVideoReplayActivity : Activity() {
     private var recordingName = "aviator-recording.mp4"
     private var pendingCsv = ""
     private var automatedReportPath: String? = null
+    private var automatedVisibleFrameReadyAtMs = Long.MAX_VALUE
+    private var automatedVisibleFrameReported = false
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -205,6 +206,9 @@ class AviatorVideoReplayActivity : Activity() {
                         "liveMissHits=${source.getIntExtra("liveMissHits", 0)}",
                         "liveConfidence=${source.getDoubleExtra("liveConfidence", 0.0)}",
                         "identityConfirmed=${source.getBooleanExtra("identityConfirmed", false)}",
+                        "ocrLiveCandidate=${source.getBooleanExtra("ocrLiveCandidate", false)}",
+                        "movingAircraftLiveCandidate=${source.getBooleanExtra("movingAircraftLiveCandidate", false)}",
+                        "roundArmSource=${source.getStringExtra("roundArmSource").orEmpty()}",
                         "planeScore=${source.getDoubleExtra("planeScore", 0.0)}",
                         "sceneScore=${source.getDoubleExtra("sceneScore", 0.0)}",
                         "multiplierVisualScore=${source.getDoubleExtra("multiplierVisualScore", 0.0)}",
@@ -218,7 +222,18 @@ class AviatorVideoReplayActivity : Activity() {
                         "baselineScore=${source.getDoubleExtra("baselineScore", 0.0)}",
                         "candidate=${source.getDoubleExtra("candidate", 0.0)}",
                         "independentSignals=${source.getIntExtra("independentSignals", 0)}",
-                        "preEvidence=${source.getBooleanExtra("preEvidence", false)}",
+                        "rawPreEvidence=${source.getBooleanExtra("preEvidence", false)}",
+                        "warningLatched=${source.getBooleanExtra("warningLatched", false)}",
+                        "strongVisualSurge=${source.getBooleanExtra("strongVisualSurge", false)}",
+                        "strongShortRoundSignal=${source.getBooleanExtra("strongShortRoundSignal", false)}",
+                        "terminalMotionSurge=${source.getBooleanExtra("terminalMotionSurge", false)}",
+                        "lateFlightRegion=${source.getBooleanExtra("lateFlightRegion", false)}",
+                        "upRightEvidence=${source.getBooleanExtra("upRightEvidence", false)}",
+                        "baselineReady=${source.getBooleanExtra("baselineReady", false)}",
+                        "aboveRoundBaseline=${source.getBooleanExtra("aboveRoundBaseline", false)}",
+                        "evidenceCount=${source.getIntExtra("evidenceCount", 0)}",
+                        "pairedEvidence=${source.getBooleanExtra("pairedEvidence", false)}",
+                        "gateRoundElapsedMs=${source.getLongExtra("gateRoundElapsedMs", 0L)}",
                         "preHold=${source.getIntExtra("preHold", 0)}",
                         "reacquisitionSkip=${source.getBooleanExtra("reacquisitionSkip", false)}",
                         "warningScoringActive=${source.getBooleanExtra("warningScoringActive", false)}",
@@ -291,16 +306,31 @@ class AviatorVideoReplayActivity : Activity() {
         if (!automatedVideoPath.isNullOrBlank()) {
             val testVideo = java.io.File(automatedVideoPath)
             automatedReportPath = intent.getStringExtra(EXTRA_TEST_REPORT_PATH)
+            // The status/control panel contains words such as FLEW AWAY. Hide it
+            // before the capture service can mistake test UI for game evidence.
+            if (!automatedReportPath.isNullOrBlank()) {
+                controls.visibility = View.GONE
+                statusText.text = ""
+                summaryText.text = ""
+            }
             recordingName = testVideo.name
             redPositions.clear()
             visualSamples.clear()
             endPositions.clear()
             intent.getLongArrayExtra(EXTRA_TEST_FLYAWAY_POSITIONS_MS)
                 ?.forEach { endPositions.add(it.coerceAtLeast(0L)) }
+            // MediaPlayer.onPrepared only means the decoder is ready; it does not
+            // mean a video frame has reached the TextureView. Wait for a real
+            // rendered frame near the independently annotated round-end region.
+            automatedVisibleFrameReadyAtMs =
+                ((endPositions.minOrNull() ?: 1_500L) - 800L).coerceAtLeast(500L)
+            automatedVisibleFrameReported = false
             lastVisualVideoMs = Long.MIN_VALUE
             playbackAnchors.clear()
             if (testVideo.isFile && testVideo.length() > 0L) {
-                statusText.text = "Loading real recording ${testVideo.name}…"
+                if (automatedReportPath.isNullOrBlank()) {
+                    statusText.text = "Loading real recording ${testVideo.name}…"
+                }
                 video.setVideoPath(testVideo.absolutePath)
             } else {
                 val message = "Real-video fixture is missing or empty: ${testVideo.absolutePath}"
@@ -381,17 +411,36 @@ class AviatorVideoReplayActivity : Activity() {
             player.isLooping = false
             player.setVolume(1f, 1f)
             videoReady = true
-            videoStarted = true
+            videoStarted = false
             redLatched = false
             playbackAnchors.clear()
-            video.start()
-            statusText.text =
-                "$recordingName · normal-speed replay · pause on FLEW AWAY, then mark it."
-            updateSummary(null)
-            handler.removeCallbacks(playbackTicker)
-            handler.post(playbackTicker)
-            scheduleHideControls()
-            publishAutomatedReplayEvent("STARTED", "durationMs=${video.duration}", video.duration.toLong())
+            val automated = !automatedReportPath.isNullOrBlank()
+            if (automated) {
+                // Android 8.1 shows an immersive-mode hint when this Activity first
+                // takes over the screen. Keep playback paused with all test controls
+                // hidden until the hint has disappeared, so OCR sees only game frames.
+                controls.visibility = View.GONE
+                statusText.text = ""
+                summaryText.text = ""
+                handler.postDelayed({
+                    if (isFinishing || isDestroyed || !videoReady) return@postDelayed
+                    playbackAnchors.clear()
+                    videoStarted = true
+                    video.start()
+                    handler.removeCallbacks(playbackTicker)
+                    handler.post(playbackTicker)
+                    publishAutomatedReplayEvent("STARTED", "durationMs=${video.duration}", video.duration.toLong())
+                }, 3_500L)
+            } else {
+                videoStarted = true
+                video.start()
+                statusText.text =
+                    "$recordingName · normal-speed replay · pause on FLEW AWAY, then mark it."
+                updateSummary(null)
+                handler.removeCallbacks(playbackTicker)
+                handler.post(playbackTicker)
+                scheduleHideControls()
+            }
         }
         video.setOnCompletionListener {
             handler.removeCallbacks(playbackTicker)
@@ -691,6 +740,20 @@ class AviatorVideoReplayActivity : Activity() {
         )
     }
 
+    internal fun onAutomatedReplayTextureFrameRendered(positionMs: Long) {
+        if (automatedReportPath.isNullOrBlank() ||
+            automatedVisibleFrameReported ||
+            !videoStarted ||
+            positionMs < automatedVisibleFrameReadyAtMs
+        ) return
+        automatedVisibleFrameReported = true
+        publishAutomatedReplayEvent(
+            "FRAME_READY",
+            "Decoded TextureView frame rendered at ${positionMs}ms; target=${automatedVisibleFrameReadyAtMs}ms",
+            positionMs
+        )
+    }
+
     private fun publishAutomatedReplayEvent(
         state: String,
         detail: String,
@@ -827,6 +890,9 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
     init {
         surfaceTextureListener = this
         keepScreenOn = true
+        // Aspect-fit transforms can leave letterbox areas; preserve the Activity's
+        // black background rather than forcing opaque texture coverage.
+        isOpaque = false
     }
 
     fun setOnPreparedListener(listener: MediaPlayer.OnPreparedListener) {
@@ -886,7 +952,16 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
         return true
     }
 
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+        val player = mediaPlayer ?: return
+        val positionMs = try {
+            player.currentPosition.toLong()
+        } catch (_: IllegalStateException) {
+            return
+        }
+        (context as? AviatorVideoReplayActivity)
+            ?.onAutomatedReplayTextureFrameRendered(positionMs)
+    }
 
     private fun prepareWhenSurfaceReady() {
         if (!isAvailable || mediaPlayer != null) return
@@ -931,13 +1006,26 @@ private class ReplayTextureVideoView(context: Context) : TextureView(context),
         val player = mediaPlayer ?: return
         val videoWidth = player.videoWidth
         val videoHeight = player.videoHeight
-        if (videoWidth <= 0 || videoHeight <= 0 || width <= 0 || height <= 0) return
+        val viewWidth = width
+        val viewHeight = height
+        if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
+
+        // TextureView's transform is in view-local coordinates, not raw video
+        // pixel coordinates. The old setRectToRect(videoPixels, viewPixels)
+        // applied the full screen scale again (roughly 15x on the API-27
+        // emulator), zooming/cropping the replay. The texture already fills the
+        // view, so correct only the aspect-ratio distortion and center the frame.
+        val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
+        val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
         val matrix = Matrix()
-        matrix.setRectToRect(
-            RectF(0f, 0f, videoWidth.toFloat(), videoHeight.toFloat()),
-            RectF(0f, 0f, width.toFloat(), height.toFloat()),
-            Matrix.ScaleToFit.CENTER
-        )
+        when {
+            viewAspect > videoAspect -> {
+                matrix.setScale(videoAspect / viewAspect, 1f, viewWidth / 2f, viewHeight / 2f)
+            }
+            viewAspect < videoAspect -> {
+                matrix.setScale(1f, viewAspect / videoAspect, viewWidth / 2f, viewHeight / 2f)
+            }
+        }
         setTransform(matrix)
     }
 

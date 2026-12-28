@@ -2,6 +2,7 @@ package com.blvckson.flyawayindicator
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -35,17 +36,21 @@ class AviatorTextVerifier {
         if (busy || now - lastResultAt < 280L) return
         busy = true
         lastResultAt = now
+        val inspectionStartedAt = SystemClock.elapsedRealtime()
 
         val landscape = frame.width > frame.height
-        val left = (frame.width * (if (landscape) 0.18f else 0.10f)).toInt().coerceIn(0, frame.width - 1)
-        val top = (frame.height * (if (landscape) 0.12f else 0.08f)).toInt().coerceIn(0, frame.height - 1)
-        val right = (frame.width * 0.90f).toInt().coerceIn(left + 1, frame.width)
-        val bottom = (frame.height * (if (landscape) 0.70f else 0.78f)).toInt().coerceIn(top + 1, frame.height)
+        // OCR only the active multiplier/title zone. This avoids reading playback
+        // controls, bet panels, Android immersive-mode hints and our own overlay text.
+        val left = (frame.width * (if (landscape) 0.18f else 0.12f)).toInt().coerceIn(0, frame.width - 1)
+        val top = (frame.height * (if (landscape) 0.14f else 0.14f)).toInt().coerceIn(0, frame.height - 1)
+        val right = (frame.width * (if (landscape) 0.90f else 0.88f)).toInt().coerceIn(left + 1, frame.width)
+        val bottom = (frame.height * (if (landscape) 0.72f else 0.52f)).toInt().coerceIn(top + 1, frame.height)
         var crop: Bitmap? = null
         var enlarged: Bitmap? = null
         try {
             crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
-            val scale = minOf(2.0, 900.0 / max(crop.width, crop.height).toDouble())
+            // 640 px keeps chart multipliers legible but reduces ML Kit latency.
+            val scale = minOf(2.0, 640.0 / max(crop.width, crop.height).toDouble())
             enlarged = Bitmap.createScaledBitmap(
                 crop,
                 (crop.width * scale).toInt().coerceAtLeast(2),
@@ -69,6 +74,8 @@ class AviatorTextVerifier {
                     val bitmap = enlarged
                     var whiteChartMultiplier = false
                     var redChartMultiplier = false
+                    var multiplierLines = 0
+                    var chartMultiplierLines = 0
                     if (bitmap != null) {
                         for (block in result.textBlocks) {
                             for (line in block.lines) {
@@ -76,6 +83,7 @@ class AviatorTextVerifier {
                                     .replace(',', '.')
                                     .replace('×', 'x')
                                 if (!multiplierPattern.matcher(lineText).find()) continue
+                                multiplierLines++
                                 val box = line.boundingBox ?: continue
 
                                 // Convert OCR coordinates back into the source-screen
@@ -87,6 +95,7 @@ class AviatorTextVerifier {
                                 val inChart = nx in 0.20f..0.80f &&
                                     if (landscape) ny in 0.22f..0.78f else ny in 0.16f..0.52f
                                 if (!inChart) continue
+                                chartMultiplierLines++
 
                                 when (classifyMultiplierInk(bitmap, box)) {
                                     1 -> whiteChartMultiplier = true
@@ -144,8 +153,21 @@ class AviatorTextVerifier {
                             lastResult = "Waiting for live chart multiplier"
                         }
                     }
+                    if (android.util.Log.isLoggable("AviatorTextVerifier", android.util.Log.DEBUG)) {
+                        val ocrMs = SystemClock.elapsedRealtime() - inspectionStartedAt
+                        val safeText = normalizedText.take(140)
+                        android.util.Log.d(
+                            "AviatorTextVerifier",
+                            "ocrMs=$ocrMs crop=${enlarged?.width}x${enlarged?.height} " +
+                                "multiplierLines=$multiplierLines chartLines=$chartMultiplierLines " +
+                                "white=$whiteChartMultiplier red=$redChartMultiplier " +
+                                "verifiedForMs=${(verifiedUntil - System.currentTimeMillis()).coerceAtLeast(0L)} " +
+                                "endForMs=${(endedUntil - System.currentTimeMillis()).coerceAtLeast(0L)} " +
+                                "text=\"$safeText\" status=$lastResult"
+                        )
+                    }
                 }
-                .addOnFailureListener {
+                .addOnFailureListener { failure ->
                     // A transient ML Kit failure must not cancel a recently
                     // confirmed round. The verification lease expires naturally.
                     if (System.currentTimeMillis() > verifiedUntil) {
@@ -154,6 +176,14 @@ class AviatorTextVerifier {
                         verifiedUntil = 0L
                     }
                     lastResult = "Chart multiplier OCR unavailable; retaining recent confirmation briefly"
+                    if (android.util.Log.isLoggable("AviatorTextVerifier", android.util.Log.DEBUG)) {
+                        android.util.Log.w(
+                            "AviatorTextVerifier",
+                            "OCR failed after " +
+                                (SystemClock.elapsedRealtime() - inspectionStartedAt) + "ms: " +
+                                (failure.message ?: failure.javaClass.simpleName)
+                        )
+                    }
                 }
                 .addOnCompleteListener {
                     try { enlarged?.recycle() } catch (_: Throwable) {}

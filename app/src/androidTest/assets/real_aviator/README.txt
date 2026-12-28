@@ -1,13 +1,14 @@
 Android 8.1 real-video replay — no-upload default
 
-Default CI runs the real-video emulator smoke test using the MP4 already committed
-in this repository:
+Default CI runs the real-video emulator smoke test using a compressed real
+gameplay round bundled as a Base64 text asset:
 
-  real_aviator/massive100x.mp4
+  real_aviator/B_R01_12p75x_smoke.mp4.b64
 
-This is a 15-second bundled gameplay excerpt. Its round-end marker is 9,500 ms
-into the excerpt (the source recording offset was 20,000 ms). The excerpt exercises
-the actual playback and capture path:
+Instrumentation decodes this to a 180x320, 5-fps H.264 clip before playback.
+It starts during a verified live flight and has a template-matched FLEW AWAY
+title at 9,800 ms (±100 ms). It is a one-round OCR/arming diagnostic, not a
+full-55 acceptance fixture. The excerpt exercises the actual playback and capture path:
 
   MediaPlayer/TextureView
     -> visible Android emulator display
@@ -20,15 +21,16 @@ for the default Android 8.1 smoke run. GitHub Actions uses the committed asset.
 
 IMPORTANT — SCOPE OF THE DEFAULT RUN
 
-The bundled excerpt contains one annotated round. It is a diagnostic smoke test,
-not the 55-round warning-accuracy acceptance test. Its report records the RED
-event count, warning lead time, visual samples, and missed/extra event fields.
-The smoke-mode report is explicitly labeled SMOKE_DIAGNOSTIC. It must never be
-described as 55/55 or as proof of 100% warning consistency.
+The bundled excerpt contains one annotated live-round sample. The instrumentation
+requires at least one verified OCR chart multiplier and confirms that the service
+arms the live-round warning-scoring path. The report records RED count, warning
+lead time, OCR identity samples, active/scoring samples, frame telemetry, and
+missed/extra event fields.
 
-The two other legacy MP4 assets are not used by this test: their available
-committed excerpts end before the old full-round marker positions. They must not
-be counted as completed rounds.
+The smoke-mode report is explicitly labeled SMOKE_DIAGNOSTIC. It must never be
+described as 55/55 or as proof of 100% warning consistency. Its single mid-flight
+sample does not demonstrate round-start detection, short/medium/long coverage,
+or pre-fly-away timing acceptance.
 
 55-round acceptance target (not currently exercised by the default workflow)
 

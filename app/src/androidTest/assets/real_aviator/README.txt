@@ -3,9 +3,10 @@ Android 8.1 real-video replay — no-upload default
 Default CI runs the real-video emulator smoke test using a compressed real
 gameplay round bundled as a Base64 text asset:
 
-  real_aviator/B_R01_12p75x_smoke.mp4.b64
+  real_aviator/B_R01_12p75x_smoke.mp4.parts/part00.txt ... part03.txt
 
-Instrumentation decodes this to a 180x320, 5-fps H.264 clip before playback.
+Instrumentation joins the four Base64 text parts and decodes them to a
+144x256, 5-fps H.264 clip before playback.
 It starts during a verified live flight and has a template-matched FLEW AWAY
 title at 9,800 ms (±100 ms). It is a one-round OCR/arming diagnostic, not a
 full-55 acceptance fixture. The excerpt exercises the actual playback and capture path:

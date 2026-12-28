@@ -151,7 +151,7 @@ class RealAviatorVideoReplayTest {
             SystemClock.sleep(800L)
 
             for (fixture in fixtures) {
-                val assetName = fixture.asset.substringAfterLast('/')
+                val assetName = fixture.asset.substringAfterLast('/').removeSuffix(".b64")
                 val inputFile = copyAsset(instrumentation.context, fixture.asset, File(target.cacheDir, "real-aviator"))
                 // Reject truncated fixture clips before playback. Android 8.1 otherwise
                 // reports only opaque MEDIA_ERROR_UNKNOWN for an unreadable MP4.
@@ -359,6 +359,18 @@ class RealAviatorVideoReplayTest {
 
                 assertTrue("$assetName produced no MediaProjection/ImageReader frames.", captureFrames > 0L)
                 assertTrue("$assetName produced no processed detector frames.", processedFrames > 0L)
+                if (fixture.diagnosticOnly) {
+                    assertTrue(
+                        "$assetName replay produced no verified OCR chart-multiplier samples; " +
+                            "the smoke harness must demonstrate real game identification.",
+                        identitySamples > 0
+                    )
+                    assertTrue(
+                        "$assetName replay never armed the live round/scoring path; " +
+                            "identity=$identitySamples live=$liveRoundSamples scoring=$scoringSamples.",
+                        liveRoundSamples > 0 && scoringSamples > 0
+                    )
+                }
                 assertTrue(
                     "$assetName report does not contain the annotated number of round ends. rows=$resultRows",
                     resultRows.size == fixture.markersMs.size
@@ -539,14 +551,14 @@ class RealAviatorVideoReplayTest {
             // fallback; the full 55-round pack is required for full validation.
             return listOf(
                 Fixture(
-                    "real_aviator/massive100x.mp4",
-                    20_000L,
-                    longArrayOf(9_500L),
-                    "portrait-mobile-smoke",
-                    videoId = "SMOKE",
+                    "real_aviator/B_R01_12p75x_smoke.mp4.b64",
+                    0L,
+                    longArrayOf(9_800L),
+                    "portrait-real-gameplay-240x426",
+                    videoId = "B",
                     roundNumber = 1,
-                    markerUncertaintyMs = 1_000L,
-                    markerSource = "legacy clip annotation; diagnostic only",
+                    markerUncertaintyMs = 100L,
+                    markerSource = "template-matched FLEW AWAY title at 5fps (±100ms); smoke only",
                     diagnosticOnly = true
                 )
             )
@@ -654,11 +666,20 @@ class RealAviatorVideoReplayTest {
         val directFile = File(asset)
         if (directFile.isAbsolute && directFile.isFile) return directFile
         destinationDir.mkdirs()
-        val destination = File(destinationDir, asset.substringAfterLast('/'))
+        val assetName = asset.substringAfterLast('/')
+        val isBase64Asset = assetName.endsWith(".b64")
+        val destinationName = if (isBase64Asset) assetName.removeSuffix(".b64") else assetName
+        val destination = File(destinationDir, destinationName)
         context.assets.open(asset).use { input ->
-            destination.outputStream().use { output -> input.copyTo(output) }
+            if (isBase64Asset) {
+                val encoded = String(input.readBytes(), Charsets.US_ASCII)
+                val decoded = Base64.decode(encoded, Base64.DEFAULT)
+                destination.outputStream().use { output -> output.write(decoded) }
+            } else {
+                destination.outputStream().use { output -> input.copyTo(output) }
+            }
         }
-        assertTrue("Test video asset was empty or missing: $asset", destination.isFile && destination.length() > 1_000L)
+        assertTrue("Test video was empty or missing after asset extraction: $asset", destination.isFile && destination.length() > 1_000L)
         return destination
     }
     private fun waitForEvent(

@@ -26,6 +26,8 @@ run_gradle_with_retry() {
 run_gradle_with_retry installDebug installDebugAndroidTest
 adb shell pm path com.blvckson.flyawayindicator
 adb shell pm path com.blvckson.flyawayindicator.test
+# Enable OCR diagnostics for this emulator session only.
+adb shell setprop log.tag.AviatorTextVerifier DEBUG
 adb shell appops set com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW allow
 adb shell appops get com.blvckson.flyawayindicator SYSTEM_ALERT_WINDOW
 

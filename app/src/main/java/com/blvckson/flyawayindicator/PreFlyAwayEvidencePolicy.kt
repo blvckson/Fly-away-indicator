@@ -10,9 +10,16 @@ package com.blvckson.flyawayindicator
  * rising trend/baseline and a late-flight position.
  */
 internal object PreFlyAwayEvidencePolicy {
+    // The same late-flight geometry appears several seconds before the verified
+    // end card in some recordings. A minimum elapsed-round guard prevents the
+    // direction-independent fallback from firing on that early plateau. The
+    // dedicated short-round path remains independent and unchanged.
+    const val MIN_ROUND_ELAPSED_MS = 4_000L
+
     fun isLateFlightMultiSignal(
         lateFlightRegion: Boolean,
         aboveRoundBaseline: Boolean,
+        roundElapsedMs: Long,
         trend: Double,
         baselineRise: Double,
         candidate: Double,
@@ -26,6 +33,7 @@ internal object PreFlyAwayEvidencePolicy {
     ): Boolean {
         return lateFlightRegion &&
             aboveRoundBaseline &&
+            roundElapsedMs >= MIN_ROUND_ELAPSED_MS &&
             trend >= 0.30 &&
             baselineRise >= 0.055 &&
             candidate >= maxOf(0.25, baselineScore * 1.40) &&

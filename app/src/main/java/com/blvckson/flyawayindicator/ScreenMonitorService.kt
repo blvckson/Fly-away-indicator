@@ -155,7 +155,7 @@ class ScreenMonitorService : Service() {
             return START_STICKY
         }
         if(intent?.action==ACTION_DEBUG_RESET_ROUND){
-            if(!BuildConfig.DEBUG) return START_STICKY
+            if((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0) return START_STICKY
             handler.post { resetForDebugReplayFixture() }
             return START_STICKY
         }

@@ -433,24 +433,30 @@ class RealAviatorVideoReplayTest {
                         "timingCertifiable=$timingCertifiable visualSamples=$sampleCount"
                 )
 
-                if (!fixture.diagnosticOnly &&
-                    (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
-                        warningLeads.size != fixture.markersMs.size ||
-                        (timingCertifiable && outOfWindowLeads.isNotEmpty()) || !timingCertifiable)
-                ) {
+                val fixtureAccuracyFailed =
+                    missedCount != 0 ||
+                    rawRedCount != fixture.markersMs.size ||
+                    extraCount != 0 ||
+                    warningLeads.size != fixture.markersMs.size ||
+                    (timingCertifiable && outOfWindowLeads.isNotEmpty()) ||
+                    !timingCertifiable
+                if (fixtureAccuracyFailed) {
+                    val scope = if (fixture.diagnosticOnly) "SMOKE DIAGNOSTIC" else "FULL55"
                     accuracyFailures.add(
-                        "$assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
+                        "$scope $assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
                             "missed=$missedCount, extra=$extraCount, leadsMs=$warningLeads, " +
                             "markerUncertaintyMs=${fixture.markerUncertaintyMs}, " +
                             "timingCertifiable=$timingCertifiable, " +
                             "guaranteedLeadWindowMs=$guaranteedWindowDescription"
                     )
-                } else if (fixture.diagnosticOnly) {
+                }
+                if (fixture.diagnosticOnly) {
                     android.util.Log.w(
                         "REAL_AVIATOR_SMOKE_ONLY",
                         "Diagnostic replay only; it is not 55-round acceptance. " +
                             "RED=$rawRedCount markers=${fixture.markersMs.size} " +
-                            "leadsMs=$warningLeads timingCertifiable=$timingCertifiable"
+                            "missed=$missedCount extra=$extraCount leadsMs=$warningLeads " +
+                            "guaranteedWindowMs=$guaranteedWindowDescription"
                     )
                 }
 

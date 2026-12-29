@@ -8,7 +8,7 @@ class PreFlyAwayEvidencePolicyTest {
     private fun evaluate(
         lateFlightRegion: Boolean = true,
         aboveRoundBaseline: Boolean = true,
-        roundElapsedMs: Long = 4_000L,
+        roundElapsedMs: Long = PreFlyAwayEvidencePolicy.MIN_ROUND_ELAPSED_MS,
         trend: Double = 0.35,
         baselineRise: Double = 0.20,
         candidate: Double = 0.40,

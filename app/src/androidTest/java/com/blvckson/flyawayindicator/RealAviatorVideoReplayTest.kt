@@ -550,6 +550,10 @@ class RealAviatorVideoReplayTest {
             // The other two legacy files are truncated at 15 seconds while their
             // old markers point beyond the clip. Keep this honest single-round smoke
             // fallback; the full 55-round pack is required for full validation.
+            // A diagnostic panel spanning very short, short, longer portrait and
+            // long landscape rounds from the original user-provided recordings.
+            // These smoke clips measure detector behavior but never substitute for
+            // the strict, independently validated 55-round acceptance archive.
             return listOf(
                 Fixture(
                     "real_aviator/B_R01_12p75x_smoke.mp4.parts",
@@ -559,7 +563,52 @@ class RealAviatorVideoReplayTest {
                     videoId = "B",
                     roundNumber = 1,
                     markerUncertaintyMs = 100L,
-                    markerSource = "template-matched FLEW AWAY title at 5fps (±100ms); smoke only",
+                    markerSource = "template-matched FLEW AWAY title at 5fps (±100ms); diagnostic",
+                    diagnosticOnly = true,
+                    requireLiveIdentification = true
+                ),
+                Fixture(
+                    "real_aviator/C_R01_1p13x_smoke.mp4.parts",
+                    0L,
+                    longArrayOf(3_000L),
+                    "portrait-very-short-round-C",
+                    videoId = "C",
+                    roundNumber = 1,
+                    markerUncertaintyMs = 100L,
+                    markerSource = "independently re-located FLEW AWAY title at 5fps (±100ms); diagnostic",
+                    diagnosticOnly = true
+                ),
+                Fixture(
+                    "real_aviator/B_R03_1p28x_smoke.mp4.parts",
+                    0L,
+                    longArrayOf(12_000L),
+                    "portrait-short-round-B",
+                    videoId = "B",
+                    roundNumber = 3,
+                    markerUncertaintyMs = 100L,
+                    markerSource = "independently re-located FLEW AWAY title at 5fps (±100ms); diagnostic",
+                    diagnosticOnly = true
+                ),
+                Fixture(
+                    "real_aviator/C_R02_9p84x_smoke.mp4.parts",
+                    0L,
+                    longArrayOf(35_000L),
+                    "portrait-longer-round-C",
+                    videoId = "C",
+                    roundNumber = 2,
+                    markerUncertaintyMs = 100L,
+                    markerSource = "independently re-located FLEW AWAY title at 5fps (±100ms); diagnostic",
+                    diagnosticOnly = true
+                ),
+                Fixture(
+                    "real_aviator/A_R07_28p98x_smoke.mp4.parts",
+                    0L,
+                    longArrayOf(52_000L),
+                    "landscape-long-round-A",
+                    videoId = "A",
+                    roundNumber = 7,
+                    markerUncertaintyMs = 100L,
+                    markerSource = "independently re-located FLEW AWAY title at 5fps (±100ms); diagnostic",
                     diagnosticOnly = true
                 )
             )

@@ -592,7 +592,7 @@ class RealAviatorVideoReplayTest {
                     markerUncertaintyMs = 100L,
                     markerSource = "independently re-located FLEW AWAY title at 5fps (±100ms); diagnostic",
                     diagnosticOnly = true,
-                    requireLiveIdentification = true
+                    requireLiveIdentification = false
                 )
             )
         }

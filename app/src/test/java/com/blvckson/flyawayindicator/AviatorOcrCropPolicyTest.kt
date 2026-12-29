@@ -10,7 +10,7 @@ class AviatorOcrCropPolicyTest {
     fun portraitCropIncludesTheVisibleMultiplierBand() {
         val crop = AviatorOcrCropPolicy.forFrame(width = 1_440, height = 2_560)
 
-        // The bundled Android 8.1 smoke screenshot places its multiplier near y=0.33.
+        // The bundled Android 8.1 short-round screenshot places 1.13x near x=0.5, y=0.33.
         assertTrue(crop.contains(x = 0.50f, y = 0.33f))
         assertTrue(crop.contains(x = 0.38f, y = 0.30f))
         assertTrue(crop.contains(x = 0.62f, y = 0.40f))
@@ -25,6 +25,15 @@ class AviatorOcrCropPolicyTest {
     }
 
     @Test
+    fun portraitCropRetainsHorizontalAndVerticalMarginsAroundMultiplier() {
+        val crop = AviatorOcrCropPolicy.forFrame(width = 1_440, height = 2_560)
+
+        assertTrue(crop.contains(x = 0.20f, y = 0.24f))
+        assertTrue(crop.contains(x = 0.80f, y = 0.44f))
+        assertFalse(crop.contains(x = 0.50f, y = 0.52f))
+    }
+
+    @Test
     fun landscapeCropPreservesTheEstablishedChartRegion() {
         val crop = AviatorOcrCropPolicy.forFrame(width = 2_560, height = 1_440)
 
@@ -33,8 +42,8 @@ class AviatorOcrCropPolicyTest {
     }
 
     @Test
-    fun portraitOcrUsesSmallerInputWhileLandscapeKeepsItsEstablishedSize() {
-        assertEquals(384.0, AviatorOcrCropPolicy.maxOcrDimension(1_440, 2_560), 0.0)
+    fun portraitOcrUsesSmallerFocusedInputWhileLandscapeKeepsItsEstablishedSize() {
+        assertEquals(320.0, AviatorOcrCropPolicy.maxOcrDimension(1_440, 2_560), 0.0)
         assertEquals(640.0, AviatorOcrCropPolicy.maxOcrDimension(2_560, 1_440), 0.0)
     }
 

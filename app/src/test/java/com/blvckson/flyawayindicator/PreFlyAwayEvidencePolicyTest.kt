@@ -26,11 +26,21 @@ class PreFlyAwayEvidencePolicyTest {
     )
 
     @Test
-    fun acceptsCorroboratedLateFlightCurveWithoutUpwardMotionRequirement() {
-        // This is the shape observed in the Android 8.1 real-video replay:
-        // plane + central scene + movement are corroborated in the late region,
-        // while the aircraft's small vertical curve makes up-right false.
-        assertTrue(evaluate())
+    fun acceptsCorroboratedLateFlightCurveWithCentralSceneEvidence() {
+        assertTrue(evaluate(visualEvidence = true, trend = 0.42))
+    }
+
+    @Test
+    fun acceptsStrongTrendWhenCentralBrightnessBrieflyDrops() {
+        // The replay had the plane and movement signals on consecutive samples;
+        // central brightness dipped below threshold on the second sample while
+        // the independent trend signal strengthened.
+        assertTrue(evaluate(visualEvidence = false, trend = 0.60))
+    }
+
+    @Test
+    fun rejectsSceneDropWithoutStrongTrend() {
+        assertFalse(evaluate(visualEvidence = false, trend = 0.42))
     }
 
     @Test
@@ -57,9 +67,8 @@ class PreFlyAwayEvidencePolicyTest {
     }
 
     @Test
-    fun requiresAllThreeIndependentVisualSignals() {
+    fun requiresPlaneMovementAndThreeIndependentSignals() {
         assertFalse(evaluate(planeEvidence = false))
-        assertFalse(evaluate(visualEvidence = false))
         assertFalse(evaluate(movementEvidence = false))
         assertFalse(evaluate(evidenceCount = 2))
         assertFalse(evaluate(pairedEvidence = false))

@@ -5,9 +5,10 @@ package com.blvckson.flyawayindicator
  *
  * Some genuine Aviator trajectories curve or descend slightly as they reach the
  * upper-right chart boundary. The directional up-right check remains mandatory
- * for the original terminal-motion and short-round paths; this fallback instead
- * requires independent plane, central-scene and movement evidence together with
- * rising trend/baseline and a late-flight position.
+ * for the original terminal-motion and short-round paths. This fallback instead
+ * requires the aircraft and movement signals, plus either central-scene activity
+ * or a strong rising trend. The latter substitution tolerates a brief brightness
+ * dip without losing the required three independent signals.
  */
 internal object PreFlyAwayEvidencePolicy {
     // The same late-flight geometry appears several seconds before the verified
@@ -31,6 +32,7 @@ internal object PreFlyAwayEvidencePolicy {
         evidenceCount: Int,
         pairedEvidence: Boolean
     ): Boolean {
+        val sceneOrTrendEvidence = visualEvidence || trend >= 0.54
         return lateFlightRegion &&
             aboveRoundBaseline &&
             roundElapsedMs >= MIN_ROUND_ELAPSED_MS &&
@@ -39,8 +41,8 @@ internal object PreFlyAwayEvidencePolicy {
             candidate >= maxOf(0.25, baselineScore * 1.40) &&
             smoothedPreScore >= 0.26 &&
             planeEvidence &&
-            visualEvidence &&
             movementEvidence &&
+            sceneOrTrendEvidence &&
             evidenceCount >= 3 &&
             pairedEvidence
     }

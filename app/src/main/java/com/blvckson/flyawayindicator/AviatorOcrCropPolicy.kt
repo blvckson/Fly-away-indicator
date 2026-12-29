@@ -24,6 +24,12 @@ internal data class NormalizedOcrCrop(
 }
 
 internal object AviatorOcrCropPolicy {
+    /** Smaller portrait input is an empirical speed experiment; preserve landscape OCR size. */
+    fun maxOcrDimension(width: Int, height: Int): Double {
+        require(width > 0 && height > 0)
+        return if (width > height) 640.0 else 384.0
+    }
+
     fun forFrame(width: Int, height: Int): NormalizedOcrCrop {
         require(width > 0 && height > 0)
         return if (width > height) {

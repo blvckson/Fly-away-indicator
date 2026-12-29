@@ -1,5 +1,6 @@
 package com.blvckson.flyawayindicator
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,6 +30,12 @@ class AviatorOcrCropPolicyTest {
 
         assertTrue(crop.contains(x = 0.50f, y = 0.50f))
         assertFalse(crop.contains(x = 0.50f, y = 0.90f))
+    }
+
+    @Test
+    fun portraitOcrUsesSmallerInputWhileLandscapeKeepsItsEstablishedSize() {
+        assertEquals(384.0, AviatorOcrCropPolicy.maxOcrDimension(1_440, 2_560), 0.0)
+        assertEquals(640.0, AviatorOcrCropPolicy.maxOcrDimension(2_560, 1_440), 0.0)
     }
 
     @Test(expected = IllegalArgumentException::class)

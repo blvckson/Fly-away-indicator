@@ -39,7 +39,7 @@ fixture_archive="app/src/androidTest/assets/real_aviator/pr32-55-round-fixtures.
 shopt -s nullglob
 fixture_parts=(app/src/androidTest/assets/real_aviator/parts/PR32_55_fixtures_part*_of4.zip)
 require_full55=false
-run_scope="one bundled real-gameplay excerpt (diagnostic only)"
+run_scope="bundled real-gameplay diagnostic clips (not 55-round acceptance)"
 if [[ -s "$fixture_archive" || ${#fixture_parts[@]} -gt 0 ]]; then
   # Presence of any full-pack input opts into strict validation. Missing parts,
   # incorrect annotations, or a non-55 manifest must fail instead of falling back.
@@ -65,7 +65,7 @@ if [[ ! -s app/build/reports/real-aviator/result-lines.txt ]]; then
     > app/build/reports/real-aviator/result-lines.txt
 fi
 
-# Put the one-clip diagnostic result directly in the Actions run summary.
+# Put the bundled diagnostic results directly in the Actions run summary.
 # This is intentionally not a 55-round acceptance report.
 {
   echo "### Android 8.1 bundled real-video smoke"

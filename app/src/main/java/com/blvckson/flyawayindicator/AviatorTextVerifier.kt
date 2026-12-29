@@ -53,9 +53,10 @@ class AviatorTextVerifier {
         var enlarged: Bitmap? = null
         try {
             crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
-            // Portrait OCR needs fewer pixels than the old 640x531 full-chart crop:
-            // the multiplier remains legible while ML Kit has substantially less work.
-            val maxOcrDimension = if (landscape) 640.0 else 512.0
+            // The latest Android 8.1 smoke measured 3.8–5.2 s per 512px portrait OCR
+            // call. Test a 384px portrait input to improve sampling cadence without
+            // changing recognition gates; keep the established 640px landscape input.
+            val maxOcrDimension = AviatorOcrCropPolicy.maxOcrDimension(frameWidth, frameHeight)
             val scale = minOf(2.0, maxOcrDimension / max(crop.width, crop.height).toDouble())
             enlarged = Bitmap.createScaledBitmap(
                 crop,

@@ -366,6 +366,7 @@ class ScreenMonitorService : Service() {
         // warning latch. These values are emitted only by debug builds.
         var diagnosticPreEvidence = false
         var diagnosticStrongVisualSurge = false
+        var diagnosticLateFlightMultiSignal = false
         var diagnosticStrongShortRoundSignal = false
         var diagnosticTerminalMotionSurge = false
         var diagnosticLateFlightRegion = false
@@ -450,10 +451,33 @@ class ScreenMonitorService : Service() {
             diagnosticEvidenceCount = evidenceCount
             diagnosticPairedEvidence = pairedEvidence
 
+            // A second, direction-independent late-flight path is deliberately
+            // stricter about independent evidence: the aircraft must already be in
+            // the terminal chart region, trend and baseline must be rising, and
+            // plane + central-scene + movement signals must all corroborate. This
+            // handles the real-game curve where the aircraft descends slightly
+            // while continuing around the upper-right arc; requiring positive
+            // vertical motion there discarded otherwise strong pre-crash evidence.
+            val lateFlightMultiSignal = PreFlyAwayEvidencePolicy.isLateFlightMultiSignal(
+                lateFlightRegion = lateFlightRegion,
+                aboveRoundBaseline = aboveRoundBaseline,
+                trend = indicatorTrend,
+                baselineRise = baselineRise,
+                candidate = candidate,
+                baselineScore = indicatorBaselineScore,
+                smoothedPreScore = indicatorPreScore,
+                planeEvidence = planeEvidence,
+                visualEvidence = visualEvidence,
+                movementEvidence = movementEvidence,
+                evidenceCount = evidenceCount,
+                pairedEvidence = pairedEvidence
+            )
+            diagnosticLateFlightMultiSignal = lateFlightMultiSignal
             val preEvidence=(strongVisualSurge &&
                 indicatorPreScore>=0.26 &&
                 evidenceCount>=3 && pairedEvidence &&
                 lateFlightRegion && upRightEvidence) ||
+                lateFlightMultiSignal ||
                 strongShortRoundSignal || terminalMotionSurge
             diagnosticPreEvidence = preEvidence
 
@@ -638,6 +662,7 @@ class ScreenMonitorService : Service() {
                         .putExtra("preEvidence", diagnosticPreEvidence)
                         .putExtra("warningLatched", indicatorPreDetected)
                         .putExtra("strongVisualSurge", diagnosticStrongVisualSurge)
+                        .putExtra("lateFlightMultiSignal", diagnosticLateFlightMultiSignal)
                         .putExtra("strongShortRoundSignal", diagnosticStrongShortRoundSignal)
                         .putExtra("terminalMotionSurge", diagnosticTerminalMotionSurge)
                         .putExtra("lateFlightRegion", diagnosticLateFlightRegion)

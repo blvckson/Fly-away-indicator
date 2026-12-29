@@ -26,21 +26,19 @@ class PreFlyAwayEvidencePolicyTest {
     )
 
     @Test
-    fun acceptsCorroboratedLateFlightCurveWithCentralSceneEvidence() {
-        assertTrue(evaluate(visualEvidence = true, trend = 0.42))
+    fun acceptsCurvedLateFlightWithPlaneMovementAndTrendEvidence() {
+        assertTrue(evaluate(visualEvidence = false, trend = 0.276, evidenceCount = 2))
     }
 
     @Test
-    fun acceptsStrongTrendWhenCentralBrightnessBrieflyDrops() {
-        // The replay had the plane and movement signals on consecutive samples;
-        // central brightness dipped below threshold on the second sample while
-        // the independent trend signal strengthened.
-        assertTrue(evaluate(visualEvidence = false, trend = 0.60))
+    fun acceptsSceneCorroborationWithSlightlyLowerTrend() {
+        assertTrue(evaluate(visualEvidence = true, trend = 0.18))
     }
 
     @Test
-    fun rejectsSceneDropWithoutStrongTrend() {
-        assertFalse(evaluate(visualEvidence = false, trend = 0.42))
+    fun rejectsWeakTrendWhenSceneEvidenceIsAbsent() {
+        assertFalse(evaluate(visualEvidence = false, trend = 0.17))
+        assertFalse(evaluate(visualEvidence = false, trend = 0.21))
     }
 
     @Test
@@ -61,16 +59,16 @@ class PreFlyAwayEvidencePolicyTest {
     }
 
     @Test
-    fun rejectsWeakTrendOrSmoothedScore() {
-        assertFalse(evaluate(trend = 0.29))
+    fun rejectsWeakSmoothedScoreOrBaselineRise() {
         assertFalse(evaluate(smoothedPreScore = 0.25))
+        assertFalse(evaluate(baselineRise = 0.054))
     }
 
     @Test
-    fun requiresPlaneMovementAndThreeIndependentSignals() {
+    fun requiresPlaneMovementAndPairedEvidence() {
         assertFalse(evaluate(planeEvidence = false))
         assertFalse(evaluate(movementEvidence = false))
-        assertFalse(evaluate(evidenceCount = 2))
+        assertFalse(evaluate(evidenceCount = 1))
         assertFalse(evaluate(pairedEvidence = false))
     }
 

@@ -5,17 +5,17 @@ package com.blvckson.flyawayindicator
  *
  * Some genuine Aviator trajectories curve or descend slightly as they reach the
  * upper-right chart boundary. The directional up-right check remains mandatory
- * for the original terminal-motion and short-round paths. This fallback instead
- * requires the aircraft and movement signals, plus either central-scene activity
- * or a strong rising trend. The latter substitution tolerates a brief brightness
- * dip without losing the required three independent signals.
+ * for the original terminal-motion and short-round paths. This fallback requires
+ * a late chart position, a rising score, plane evidence, movement evidence and
+ * a corroborating trend signal so momentary scene-brightness dips do not discard
+ * otherwise valid adjacent observations.
  */
 internal object PreFlyAwayEvidencePolicy {
-    // The same late-flight geometry appears several seconds before the verified
-    // end card in some recordings. A minimum elapsed-round guard prevents the
-    // direction-independent fallback from firing on that early plateau. The
-    // dedicated short-round path remains independent and unchanged.
-    const val MIN_ROUND_ELAPSED_MS = 5_000L
+    // The same late-flight geometry appeared well before the verified end card
+    // in an earlier replay. Keep the direction-independent fallback disabled
+    // through the early plateau, while leaving the dedicated short-round path
+    // independent and unchanged.
+    const val MIN_ROUND_ELAPSED_MS = 4_800L
 
     fun isLateFlightMultiSignal(
         lateFlightRegion: Boolean,
@@ -32,18 +32,17 @@ internal object PreFlyAwayEvidencePolicy {
         evidenceCount: Int,
         pairedEvidence: Boolean
     ): Boolean {
-        val sceneOrTrendEvidence = visualEvidence || trend >= 0.54
+        val corroboratingSceneOrTrend = trend >= 0.22 || (visualEvidence && trend >= 0.18)
         return lateFlightRegion &&
             aboveRoundBaseline &&
             roundElapsedMs >= MIN_ROUND_ELAPSED_MS &&
-            trend >= 0.30 &&
+            corroboratingSceneOrTrend &&
             baselineRise >= 0.055 &&
             candidate >= maxOf(0.25, baselineScore * 1.40) &&
             smoothedPreScore >= 0.26 &&
             planeEvidence &&
             movementEvidence &&
-            sceneOrTrendEvidence &&
-            evidenceCount >= 3 &&
+            evidenceCount >= 2 &&
             pairedEvidence
     }
 }

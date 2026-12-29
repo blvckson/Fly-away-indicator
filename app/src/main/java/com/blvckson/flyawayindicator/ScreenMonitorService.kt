@@ -490,7 +490,12 @@ class ScreenMonitorService : Service() {
             if(indicatorPreEvidenceContinuity.observe(
                     evidence=preEvidence,
                     nowMs=nowMs,
-                    strongSignal=strongShortRoundSignal
+                    // The late-flight multi-signal path has already passed strict
+                    // independent plane/scene/movement corroboration. Give that
+                    // corroborated evidence the shorter 180ms confirmation span so
+                    // modest frame-to-frame gate flicker does not erase a valid
+                    // pre-fly-away event. It still requires two distinct positives.
+                    strongSignal=strongShortRoundSignal || lateFlightMultiSignal
                 )){
                 indicatorPreDetected=true
             }

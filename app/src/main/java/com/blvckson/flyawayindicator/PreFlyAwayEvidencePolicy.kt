@@ -14,7 +14,7 @@ internal object PreFlyAwayEvidencePolicy {
     // end card in some recordings. A minimum elapsed-round guard prevents the
     // direction-independent fallback from firing on that early plateau. The
     // dedicated short-round path remains independent and unchanged.
-    const val MIN_ROUND_ELAPSED_MS = 5_200L
+    const val MIN_ROUND_ELAPSED_MS = 5_000L
 
     fun isLateFlightMultiSignal(
         lateFlightRegion: Boolean,

@@ -38,7 +38,7 @@ class PreFlyAwayEvidencePolicyTest {
     }
 
     @Test
-    fun rejectsEvidenceWithoutA risingBaseline() {
+    fun rejectsEvidenceWithoutARisingBaseline() {
         assertFalse(evaluate(aboveRoundBaseline = false))
         assertFalse(evaluate(baselineRise = 0.04))
     }

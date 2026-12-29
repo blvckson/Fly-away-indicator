@@ -26,6 +26,7 @@ class AviatorTextVerifier {
     @Volatile private var lastResultAt = 0L
     @Volatile private var lastResult = "Waiting for live chart multiplier"
     @Volatile private var endedUntil = 0L
+    @Volatile private var inspectionGeneration = 0L
 
     private val multiplierPattern = Pattern.compile(
         "\\b\\d{1,5}(?:\\.\\d{1,3})?\\s*x\\b",
@@ -36,6 +37,7 @@ class AviatorTextVerifier {
         if (busy || now - lastResultAt < 280L) return
         busy = true
         lastResultAt = now
+        val generationAtStart = inspectionGeneration
         val inspectionStartedAt = SystemClock.elapsedRealtime()
 
         val frameWidth = frame.width
@@ -66,6 +68,7 @@ class AviatorTextVerifier {
             )
             recognizer.process(InputImage.fromBitmap(enlarged, 0))
                 .addOnSuccessListener { result ->
+                    if (generationAtStart != inspectionGeneration) return@addOnSuccessListener
                     val normalizedText = result.text.lowercase(Locale.US)
                         .replace(',', '.')
                         .replace('×', 'x')
@@ -187,6 +190,7 @@ class AviatorTextVerifier {
                     }
                 }
                 .addOnFailureListener { failure ->
+                    if (generationAtStart != inspectionGeneration) return@addOnFailureListener
                     // A transient ML Kit failure must not cancel a recently
                     // confirmed round. The verification lease expires naturally.
                     if (System.currentTimeMillis() > verifiedUntil) {
@@ -259,6 +263,21 @@ class AviatorTextVerifier {
     fun isEndConfirmed(now: Long = System.currentTimeMillis()): Boolean = now <= endedUntil
 
     fun status(): String = lastResult
+
+    /**
+     * Clear a previous replay/round epoch. Any OCR task already in flight may
+     * finish, but its captured generation will no longer be allowed to publish
+     * stale multiplier or FLEW AWAY evidence into the new epoch.
+     */
+    fun reset() {
+        inspectionGeneration++
+        verifiedUntil = 0L
+        consecutiveMatches = 0
+        lastWhiteMatchAt = 0L
+        lastResultAt = 0L
+        lastResult = "Waiting for live chart multiplier"
+        endedUntil = 0L
+    }
 
     fun close() {
         try { recognizer.close() } catch (_: Throwable) {}

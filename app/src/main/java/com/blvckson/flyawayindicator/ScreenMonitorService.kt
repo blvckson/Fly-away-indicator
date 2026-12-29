@@ -33,6 +33,7 @@ class ScreenMonitorService : Service() {
         const val EXTRA_EVENT_ELAPSED_MS="event_elapsed_ms"
         const val ACTION_SHOW_OVERLAY="com.blvckson.flyawayindicator.SHOW_OVERLAY"
         const val ACTION_DEBUG_HIDE_OVERLAY="com.blvckson.flyawayindicator.DEBUG_HIDE_OVERLAY"
+        const val ACTION_DEBUG_RESET_ROUND="com.blvckson.flyawayindicator.DEBUG_RESET_ROUND"
         const val ACTION_DEBUG_FRAME="com.blvckson.flyawayindicator.DEBUG_FRAME"
         const val ACTION_DEBUG_OVERLAY_HIDDEN="com.blvckson.flyawayindicator.DEBUG_OVERLAY_HIDDEN"
     }
@@ -153,6 +154,11 @@ class ScreenMonitorService : Service() {
             main.post { hideDebugOverlay() }
             return START_STICKY
         }
+        if(intent?.action==ACTION_DEBUG_RESET_ROUND){
+            if(!BuildConfig.DEBUG) return START_STICKY
+            handler.post { resetForDebugReplayFixture() }
+            return START_STICKY
+        }
         val code=intent?.getIntExtra("resultCode",-1) ?: -1
         val data=intent?.getParcelableExtra<Intent>("data")
         if(data==null){
@@ -170,6 +176,57 @@ class ScreenMonitorService : Service() {
         }
         startCapture()
         return START_STICKY
+    }
+
+    /**
+     * Test-only fixture boundary reset. The emulator replays clips from separate
+     * source recordings; carry-over state from the previous clip is not a real
+     * round transition and must not contaminate the next fixture's measurements.
+     * Production round detection continues to use its normal live end/reset cues.
+     */
+    private fun resetForDebugReplayFixture(){
+        val nowMs=SystemClock.elapsedRealtime()
+        detector.reset()
+        textVerifier.reset()
+        recentChanges.clear()
+        indicatorChanges.clear()
+        indicatorBaseline.clear()
+        indicatorRoundActive=false
+        indicatorRoundArmSource="none"
+        indicatorLiveHits=0
+        indicatorLiveSinceMs=0L
+        indicatorNoLiveSinceMs=0L
+        indicatorRoundStartedAtMs=0L
+        indicatorBaselineStartedAtMs=0L
+        indicatorPreEvidenceContinuity.reset()
+        indicatorPreScore=0.0
+        indicatorPreDetected=false
+        indicatorFrames=0
+        indicatorBaselineScore=0.0
+        indicatorEndCooldownUntil=nowMs
+        indicatorEndLatched=false
+        indicatorRoundHadActivity=false
+        lastIndicatorChange=0.0
+        lastIndicatorCentral=0.0
+        lastMove=0.0
+        lastPlaneX=Float.NaN
+        lastPlaneY=Float.NaN
+        lastPlaneDx=0f
+        lastPlaneDy=0f
+        lastPlaneObservedAtMs=0L
+        preScore=0.0
+        preHold=0
+        missing=0
+        liveMisses=0
+        liveConfirmHits=0
+        roundFrames=0
+        planeSeenInRound=false
+        planeMissingSinceMs=0L
+        lastFrame?.recycle()
+        lastFrame=null
+        lastFrameAtMs=0L
+        publish("WAITING FOR NEXT ROUND",false,
+            "Independent emulator fixture boundary reset; previous clip state cleared.")
     }
 
     private fun startCapture(){

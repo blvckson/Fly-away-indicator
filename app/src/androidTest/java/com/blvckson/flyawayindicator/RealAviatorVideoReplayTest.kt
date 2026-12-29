@@ -151,7 +151,18 @@ class RealAviatorVideoReplayTest {
             )
             SystemClock.sleep(800L)
 
-            for (fixture in fixtures) {
+            for ((fixtureIndex, fixture) in fixtures.withIndex()) {
+                if (fixtureIndex > 0) {
+                    // Each bundled diagnostic clip comes from an independent
+                    // source recording. Reset detector/OCR state at this harness
+                    // boundary so a missed end card in clip N cannot inherit its
+                    // old round clock into clip N+1.
+                    target.startService(
+                        Intent(target, ScreenMonitorService::class.java)
+                            .setAction(ScreenMonitorService.ACTION_DEBUG_RESET_ROUND)
+                    )
+                    SystemClock.sleep(350L)
+                }
                 val assetName = fixture.asset.substringAfterLast('/').removeSuffix(".parts").removeSuffix(".b64")
                 val inputFile = copyAsset(instrumentation.context, fixture.asset, File(target.cacheDir, "real-aviator"))
                 // Reject truncated fixture clips before playback. Android 8.1 otherwise

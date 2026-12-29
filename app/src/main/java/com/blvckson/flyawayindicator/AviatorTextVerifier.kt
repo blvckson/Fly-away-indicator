@@ -55,8 +55,8 @@ class AviatorTextVerifier {
         var enlarged: Bitmap? = null
         try {
             crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
-            // Android 8.1 replays still took 2.7–3.6 s per 384px portrait OCR call.
-            // Use the tighter 320px crop policy to improve short-round sampling cadence;
+            // Android 8.1 replays at 320px still took about 3.0 s and lost multiplier characters.
+            // Retain 384px for reliable multiplier recognition while the focused crop limits work;
             // keep the established 640px landscape input and the same recognition gates.
             val maxOcrDimension = AviatorOcrCropPolicy.maxOcrDimension(frameWidth, frameHeight)
             val scale = minOf(2.0, maxOcrDimension / max(crop.width, crop.height).toDouble())

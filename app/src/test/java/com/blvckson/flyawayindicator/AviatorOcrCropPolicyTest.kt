@@ -43,7 +43,7 @@ class AviatorOcrCropPolicyTest {
 
     @Test
     fun portraitOcrUsesSmallerFocusedInputWhileLandscapeKeepsItsEstablishedSize() {
-        assertEquals(320.0, AviatorOcrCropPolicy.maxOcrDimension(1_440, 2_560), 0.0)
+        assertEquals(384.0, AviatorOcrCropPolicy.maxOcrDimension(1_440, 2_560), 0.0)
         assertEquals(640.0, AviatorOcrCropPolicy.maxOcrDimension(2_560, 1_440), 0.0)
     }
 

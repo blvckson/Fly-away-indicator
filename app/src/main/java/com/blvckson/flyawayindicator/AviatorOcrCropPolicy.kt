@@ -31,7 +31,7 @@ internal object AviatorOcrCropPolicy {
      */
     fun maxOcrDimension(width: Int, height: Int): Double {
         require(width > 0 && height > 0)
-        return if (width > height) 640.0 else 320.0
+        return if (width > height) 640.0 else 384.0
     }
 
     fun forFrame(width: Int, height: Int): NormalizedOcrCrop {

@@ -8,6 +8,7 @@ class PreFlyAwayEvidencePolicyTest {
     private fun evaluate(
         lateFlightRegion: Boolean = true,
         aboveRoundBaseline: Boolean = true,
+        roundElapsedMs: Long = 4_000L,
         trend: Double = 0.35,
         baselineRise: Double = 0.20,
         candidate: Double = 0.40,
@@ -19,7 +20,7 @@ class PreFlyAwayEvidencePolicyTest {
         evidenceCount: Int = 3,
         pairedEvidence: Boolean = true
     ) = PreFlyAwayEvidencePolicy.isLateFlightMultiSignal(
-        lateFlightRegion, aboveRoundBaseline, trend, baselineRise, candidate,
+        lateFlightRegion, aboveRoundBaseline, roundElapsedMs, trend, baselineRise, candidate,
         baselineScore, smoothedPreScore, planeEvidence, visualEvidence,
         movementEvidence, evidenceCount, pairedEvidence
     )
@@ -30,6 +31,12 @@ class PreFlyAwayEvidencePolicyTest {
         // plane + central scene + movement are corroborated in the late region,
         // while the aircraft's small vertical curve makes up-right false.
         assertTrue(evaluate())
+    }
+
+    @Test
+    fun rejectsLateFlightFallbackBeforeMinimumRoundElapsedTime() {
+        assertFalse(evaluate(roundElapsedMs = PreFlyAwayEvidencePolicy.MIN_ROUND_ELAPSED_MS - 1L))
+        assertTrue(evaluate(roundElapsedMs = PreFlyAwayEvidencePolicy.MIN_ROUND_ELAPSED_MS))
     }
 
     @Test

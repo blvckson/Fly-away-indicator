@@ -461,6 +461,7 @@ class ScreenMonitorService : Service() {
             val lateFlightMultiSignal = PreFlyAwayEvidencePolicy.isLateFlightMultiSignal(
                 lateFlightRegion = lateFlightRegion,
                 aboveRoundBaseline = aboveRoundBaseline,
+                roundElapsedMs = roundElapsedMs,
                 trend = indicatorTrend,
                 baselineRise = baselineRise,
                 candidate = candidate,

@@ -1,0 +1,66 @@
+package com.blvckson.flyawayindicator
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PreFlyAwayEvidencePolicyTest {
+    private fun evaluate(
+        lateFlightRegion: Boolean = true,
+        aboveRoundBaseline: Boolean = true,
+        trend: Double = 0.35,
+        baselineRise: Double = 0.20,
+        candidate: Double = 0.40,
+        baselineScore: Double = 0.05,
+        smoothedPreScore: Double = 0.35,
+        planeEvidence: Boolean = true,
+        visualEvidence: Boolean = true,
+        movementEvidence: Boolean = true,
+        evidenceCount: Int = 3,
+        pairedEvidence: Boolean = true
+    ) = PreFlyAwayEvidencePolicy.isLateFlightMultiSignal(
+        lateFlightRegion, aboveRoundBaseline, trend, baselineRise, candidate,
+        baselineScore, smoothedPreScore, planeEvidence, visualEvidence,
+        movementEvidence, evidenceCount, pairedEvidence
+    )
+
+    @Test
+    fun acceptsCorroboratedLateFlightCurveWithoutUpwardMotionRequirement() {
+        // This is the shape observed in the Android 8.1 real-video replay:
+        // plane + central scene + movement are corroborated in the late region,
+        // while the aircraft's small vertical curve makes up-right false.
+        assertTrue(evaluate())
+    }
+
+    @Test
+    fun rejectsEvidenceBeforeAircraftReachesLateFlightRegion() {
+        assertFalse(evaluate(lateFlightRegion = false))
+    }
+
+    @Test
+    fun rejectsEvidenceWithoutA risingBaseline() {
+        assertFalse(evaluate(aboveRoundBaseline = false))
+        assertFalse(evaluate(baselineRise = 0.04))
+    }
+
+    @Test
+    fun rejectsWeakTrendOrSmoothedScore() {
+        assertFalse(evaluate(trend = 0.29))
+        assertFalse(evaluate(smoothedPreScore = 0.25))
+    }
+
+    @Test
+    fun requiresAllThreeIndependentVisualSignals() {
+        assertFalse(evaluate(planeEvidence = false))
+        assertFalse(evaluate(visualEvidence = false))
+        assertFalse(evaluate(movementEvidence = false))
+        assertFalse(evaluate(evidenceCount = 2))
+        assertFalse(evaluate(pairedEvidence = false))
+    }
+
+    @Test
+    fun respectsAdaptiveCandidateFloor() {
+        assertFalse(evaluate(candidate = 0.24))
+        assertFalse(evaluate(candidate = 0.20, baselineScore = 0.20))
+    }
+}

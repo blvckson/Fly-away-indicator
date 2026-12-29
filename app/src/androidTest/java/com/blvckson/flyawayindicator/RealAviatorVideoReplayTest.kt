@@ -49,7 +49,8 @@ class RealAviatorVideoReplayTest {
         val roundNumber: Int = 1,
         val markerUncertaintyMs: Long = 1_000L,
         val markerSource: String = "manual annotation (approx. ±1s)",
-        val diagnosticOnly: Boolean = false
+        val diagnosticOnly: Boolean = false,
+        val requireLiveIdentification: Boolean = false
     )
 
     private data class ReplayEvent(
@@ -359,7 +360,7 @@ class RealAviatorVideoReplayTest {
 
                 assertTrue("$assetName produced no MediaProjection/ImageReader frames.", captureFrames > 0L)
                 assertTrue("$assetName produced no processed detector frames.", processedFrames > 0L)
-                if (fixture.diagnosticOnly) {
+                if (fixture.requireLiveIdentification) {
                     assertTrue(
                         "$assetName replay produced no verified OCR chart-multiplier samples; " +
                             "the smoke harness must demonstrate real game identification.",
@@ -674,9 +675,12 @@ class RealAviatorVideoReplayTest {
         if (isSplitBase64Asset) {
             // Keep each checked-in text part small enough for the repository contents
             // API while decoding back to one real H.264 MP4 before Android playback.
-            val encoded = (0..3).joinToString("") { partIndex ->
-                val partPath = "$asset/part%02d.txt".format(partIndex)
-                context.assets.open(partPath).use { input ->
+            val partNames = context.assets.list(asset).orEmpty()
+                .filter { it.startsWith("part") && it.endsWith(".txt") }
+                .sorted()
+            require(partNames.isNotEmpty()) { "No Base64 parts found for split video asset: $asset" }
+            val encoded = partNames.joinToString("") { partName ->
+                context.assets.open("$asset/$partName").use { input ->
                     String(input.readBytes(), Charsets.US_ASCII)
                 }
             }

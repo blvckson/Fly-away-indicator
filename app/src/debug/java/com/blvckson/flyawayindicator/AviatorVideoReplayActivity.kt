@@ -225,6 +225,7 @@ class AviatorVideoReplayActivity : Activity() {
                         "rawPreEvidence=${source.getBooleanExtra("preEvidence", false)}",
                         "warningLatched=${source.getBooleanExtra("warningLatched", false)}",
                         "strongVisualSurge=${source.getBooleanExtra("strongVisualSurge", false)}",
+                        "lateFlightMultiSignal=${source.getBooleanExtra("lateFlightMultiSignal", false)}",
                         "strongShortRoundSignal=${source.getBooleanExtra("strongShortRoundSignal", false)}",
                         "terminalMotionSurge=${source.getBooleanExtra("terminalMotionSurge", false)}",
                         "lateFlightRegion=${source.getBooleanExtra("lateFlightRegion", false)}",

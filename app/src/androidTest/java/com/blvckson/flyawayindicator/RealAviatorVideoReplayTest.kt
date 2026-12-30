@@ -49,7 +49,8 @@ class RealAviatorVideoReplayTest {
         val roundNumber: Int = 1,
         val markerUncertaintyMs: Long = 1_000L,
         val markerSource: String = "manual annotation (approx. ±1s)",
-        val diagnosticOnly: Boolean = false
+        val diagnosticOnly: Boolean = false,
+        val requireLiveIdentification: Boolean = false
     )
 
     private data class ReplayEvent(
@@ -150,7 +151,18 @@ class RealAviatorVideoReplayTest {
             )
             SystemClock.sleep(800L)
 
-            for (fixture in fixtures) {
+            for ((fixtureIndex, fixture) in fixtures.withIndex()) {
+                if (fixtureIndex > 0) {
+                    // Each bundled diagnostic clip comes from an independent
+                    // source recording. Reset detector/OCR state at this harness
+                    // boundary so a missed end card in clip N cannot inherit its
+                    // old round clock into clip N+1.
+                    target.startService(
+                        Intent(target, ScreenMonitorService::class.java)
+                            .setAction(ScreenMonitorService.ACTION_DEBUG_RESET_ROUND)
+                    )
+                    SystemClock.sleep(350L)
+                }
                 val assetName = fixture.asset.substringAfterLast('/').removeSuffix(".parts").removeSuffix(".b64")
                 val inputFile = copyAsset(instrumentation.context, fixture.asset, File(target.cacheDir, "real-aviator"))
                 // Reject truncated fixture clips before playback. Android 8.1 otherwise
@@ -359,7 +371,7 @@ class RealAviatorVideoReplayTest {
 
                 assertTrue("$assetName produced no MediaProjection/ImageReader frames.", captureFrames > 0L)
                 assertTrue("$assetName produced no processed detector frames.", processedFrames > 0L)
-                if (fixture.diagnosticOnly) {
+                if (fixture.requireLiveIdentification) {
                     assertTrue(
                         "$assetName replay produced no verified OCR chart-multiplier samples; " +
                             "the smoke harness must demonstrate real game identification.",
@@ -432,24 +444,30 @@ class RealAviatorVideoReplayTest {
                         "timingCertifiable=$timingCertifiable visualSamples=$sampleCount"
                 )
 
-                if (!fixture.diagnosticOnly &&
-                    (missedCount != 0 || rawRedCount != fixture.markersMs.size || extraCount != 0 ||
-                        warningLeads.size != fixture.markersMs.size ||
-                        (timingCertifiable && outOfWindowLeads.isNotEmpty()) || !timingCertifiable)
-                ) {
+                val fixtureAccuracyFailed =
+                    missedCount != 0 ||
+                    rawRedCount != fixture.markersMs.size ||
+                    extraCount != 0 ||
+                    warningLeads.size != fixture.markersMs.size ||
+                    (timingCertifiable && outOfWindowLeads.isNotEmpty()) ||
+                    !timingCertifiable
+                if (fixtureAccuracyFailed) {
+                    val scope = if (fixture.diagnosticOnly) "SMOKE DIAGNOSTIC" else "FULL55"
                     accuracyFailures.add(
-                        "$assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
+                        "$scope $assetName: markers=${fixture.markersMs.size}, RED=$rawRedCount, " +
                             "missed=$missedCount, extra=$extraCount, leadsMs=$warningLeads, " +
                             "markerUncertaintyMs=${fixture.markerUncertaintyMs}, " +
                             "timingCertifiable=$timingCertifiable, " +
                             "guaranteedLeadWindowMs=$guaranteedWindowDescription"
                     )
-                } else if (fixture.diagnosticOnly) {
+                }
+                if (fixture.diagnosticOnly) {
                     android.util.Log.w(
                         "REAL_AVIATOR_SMOKE_ONLY",
                         "Diagnostic replay only; it is not 55-round acceptance. " +
                             "RED=$rawRedCount markers=${fixture.markersMs.size} " +
-                            "leadsMs=$warningLeads timingCertifiable=$timingCertifiable"
+                            "missed=$missedCount extra=$extraCount leadsMs=$warningLeads " +
+                            "guaranteedWindowMs=$guaranteedWindowDescription"
                     )
                 }
 
@@ -549,6 +567,8 @@ class RealAviatorVideoReplayTest {
             // The other two legacy files are truncated at 15 seconds while their
             // old markers point beyond the clip. Keep this honest single-round smoke
             // fallback; the full 55-round pack is required for full validation.
+            // A two-clip diagnostic panel: the established longer portrait round
+            // plus a very short 1.13x portrait round. These do not replace FULL55.
             return listOf(
                 Fixture(
                     "real_aviator/B_R01_12p75x_smoke.mp4.parts",
@@ -558,8 +578,21 @@ class RealAviatorVideoReplayTest {
                     videoId = "B",
                     roundNumber = 1,
                     markerUncertaintyMs = 100L,
-                    markerSource = "template-matched FLEW AWAY title at 5fps (±100ms); smoke only",
-                    diagnosticOnly = true
+                    markerSource = "template-matched FLEW AWAY title at 5fps (±100ms); diagnostic",
+                    diagnosticOnly = true,
+                    requireLiveIdentification = true
+                ),
+                Fixture(
+                    "real_aviator/C_R01_1p13x_smoke.mp4.parts",
+                    0L,
+                    longArrayOf(2_600L),
+                    "portrait-very-short-round-C",
+                    videoId = "C",
+                    roundNumber = 1,
+                    markerUncertaintyMs = 100L,
+                    markerSource = "first visible FLEW AWAY frame at 2.6s, sequentially verified at 5fps (±100ms); corrected from stale 3.0s annotation; diagnostic",
+                    diagnosticOnly = true,
+                    requireLiveIdentification = false
                 )
             )
         }
@@ -674,9 +707,12 @@ class RealAviatorVideoReplayTest {
         if (isSplitBase64Asset) {
             // Keep each checked-in text part small enough for the repository contents
             // API while decoding back to one real H.264 MP4 before Android playback.
-            val encoded = (0..3).joinToString("") { partIndex ->
-                val partPath = "$asset/part%02d.txt".format(partIndex)
-                context.assets.open(partPath).use { input ->
+            val partNames = context.assets.list(asset).orEmpty()
+                .filter { it.startsWith("part") && it.endsWith(".txt") }
+                .sorted()
+            require(partNames.isNotEmpty()) { "No Base64 parts found for split video asset: $asset" }
+            val encoded = partNames.joinToString("") { partName ->
+                context.assets.open("$asset/$partName").use { input ->
                     String(input.readBytes(), Charsets.US_ASCII)
                 }
             }

@@ -585,12 +585,12 @@ class RealAviatorVideoReplayTest {
                 Fixture(
                     "real_aviator/C_R01_1p13x_smoke.mp4.parts",
                     0L,
-                    longArrayOf(3_000L),
+                    longArrayOf(2_600L),
                     "portrait-very-short-round-C",
                     videoId = "C",
                     roundNumber = 1,
                     markerUncertaintyMs = 100L,
-                    markerSource = "independently re-located FLEW AWAY title at 5fps (±100ms); diagnostic",
+                    markerSource = "first visible FLEW AWAY frame at 2.6s, sequentially verified at 5fps (±100ms); corrected from stale 3.0s annotation; diagnostic",
                     diagnosticOnly = true,
                     requireLiveIdentification = false
                 )

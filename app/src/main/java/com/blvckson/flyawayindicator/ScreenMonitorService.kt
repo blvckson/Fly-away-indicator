@@ -924,27 +924,49 @@ class ScreenMonitorService : Service() {
         return "$marker$status\n$recordingLine\n$multiplier\n$analysis\n— Recent activity (oldest → newest) —\n$current\nDrag to move · tap to collapse · pinch to resize"
     }
 
+    private fun retirePreviewBitmap(bitmap: Bitmap?, delayMs: Long = 1_500L) {
+        if (bitmap == null) return
+        // ImageView/BitmapDrawable can still be referenced by a pending display
+        // traversal after setImageBitmap(). Never recycle the previous frame in
+        // the same UI turn; retire it only after several display frames.
+        main.postDelayed({
+            if (previewBitmap !== bitmap && !bitmap.isRecycled) {
+                try { bitmap.recycle() } catch (_: Throwable) {}
+            }
+        }, delayMs)
+    }
+
     private fun updateLivePreview(frame:Bitmap){
+        // The emulator replay deliberately hides the overlay. Avoid creating
+        // preview bitmaps when no ImageView is attached.
+        if (preview == null || overlayContainer == null) return
         val now=System.currentTimeMillis()
         // Refresh the optional live preview less often to reduce UI/bitmap overhead.
         if(now-lastPreviewUpdate<300L)return
         lastPreviewUpdate=now
         val copy=try{Bitmap.createScaledBitmap(frame,previewWidth,previewHeight,true)}catch(_:Throwable){return}
         main.post{
+            val image = preview
+            if (image == null || overlayContainer == null) {
+                copy.recycle()
+                return@post
+            }
             val old=previewBitmap
             previewBitmap=copy
-            preview?.setImageBitmap(copy)
-            if(old!==copy)old?.recycle()
+            image.setImageBitmap(copy)
+            if(old!==copy) retirePreviewBitmap(old)
         }
     }
 
     private fun hideDebugOverlay(){
+        val oldPreview = previewBitmap
+        try { preview?.setImageDrawable(null) } catch (_: Throwable) {}
         try { overlayContainer?.let { wm?.removeView(it) } } catch (_:Throwable) {}
         overlayContainer=null
         overlay=null
         preview=null
-        try { previewBitmap?.recycle() } catch (_:Throwable) {}
         previewBitmap=null
+        retirePreviewBitmap(oldPreview, 750L)
         sendBroadcast(Intent(ACTION_DEBUG_OVERLAY_HIDDEN).setPackage(packageName))
     }
 
@@ -990,10 +1012,14 @@ class ScreenMonitorService : Service() {
         lp.x=overlayPrefs.getInt("x",24).coerceAtLeast(0)
         lp.y=overlayPrefs.getInt("y",80).coerceAtLeast(0)
         close.setOnClickListener{
+            try { image.setImageDrawable(null) } catch (_: Throwable) {}
             try { wm?.removeView(panel) } catch (_:Throwable) {}
             overlayContainer=null
             overlay=null
             preview=null
+            val oldPreview = previewBitmap
+            previewBitmap = null
+            retirePreviewBitmap(oldPreview, 750L)
         }
         panel.setOnTouchListener{_,e->when(e.actionMasked){
             MotionEvent.ACTION_DOWN->{
@@ -1019,7 +1045,11 @@ class ScreenMonitorService : Service() {
                         previewHeight=previewHeight
                         previewBitmap?.let{bmp->
                             val resized=try{Bitmap.createScaledBitmap(bmp,previewWidth,previewHeight,true)}catch(_:Throwable){null}
-                            if(resized!=null){previewBitmap=resized;image.setImageBitmap(resized)}
+                            if(resized!=null){
+                                previewBitmap=resized
+                                image.setImageBitmap(resized)
+                                if(resized!==bmp) retirePreviewBitmap(bmp)
+                            }
                         }
                         panel.requestLayout()
                         overlayPrefs.edit().putInt("preview_width",previewWidth).putInt("preview_height",previewHeight).apply()
@@ -1092,8 +1122,11 @@ class ScreenMonitorService : Service() {
         lastFrame?.recycle();lastFrame=null
         redReader.close()
         textVerifier.close()
+        try { preview?.setImageDrawable(null) } catch (_: Throwable) {}
         overlayContainer?.let{wm?.removeView(it)};overlayContainer=null;overlay=null;preview=null
-        previewBitmap?.recycle();previewBitmap=null
+        // Let the platform release the detached view's bitmap after service teardown;
+        // immediate recycle can race a final software-canvas draw on Android 8.1.
+        previewBitmap=null
         thread.quitSafely()
         if(::analysisThread.isInitialized) analysisThread.quitSafely()
         super.onDestroy()

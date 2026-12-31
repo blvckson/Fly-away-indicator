@@ -207,6 +207,8 @@ class AviatorVideoReplayActivity : Activity() {
                         "liveConfidence=${source.getDoubleExtra("liveConfidence", 0.0)}",
                         "identityConfirmed=${source.getBooleanExtra("identityConfirmed", false)}",
                         "ocrLiveCandidate=${source.getBooleanExtra("ocrLiveCandidate", false)}",
+                        "visualMultiplierCandidate=${source.getBooleanExtra("visualMultiplierCandidate", false)}",
+                        "visualMultiplierConfirmed=${source.getBooleanExtra("visualMultiplierConfirmed", false)}",
                         "movingAircraftLiveCandidate=${source.getBooleanExtra("movingAircraftLiveCandidate", false)}",
                         "roundArmSource=${source.getStringExtra("roundArmSource").orEmpty()}",
                         "planeScore=${source.getDoubleExtra("planeScore", 0.0)}",

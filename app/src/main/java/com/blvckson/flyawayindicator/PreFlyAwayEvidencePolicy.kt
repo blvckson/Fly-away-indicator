@@ -15,7 +15,7 @@ internal object PreFlyAwayEvidencePolicy {
     // in an earlier replay. Keep the direction-independent fallback disabled
     // through the early plateau, while leaving the dedicated short-round path
     // independent and unchanged.
-    const val MIN_ROUND_ELAPSED_MS = 1_200L
+    const val MIN_ROUND_ELAPSED_MS = 4_800L
 
     fun isLateFlightMultiSignal(
         lateFlightRegion: Boolean,

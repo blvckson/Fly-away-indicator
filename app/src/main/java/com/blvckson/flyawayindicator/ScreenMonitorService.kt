@@ -299,7 +299,7 @@ class ScreenMonitorService : Service() {
         val change=lastIndicatorChange
         val central=lastIndicatorCentral
         val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
-        val visualMultiplierLive=liveMultiplierGlyphDetector.inspect(frame,planePresent,frameNowMs)
+        val visualMultiplierGlyphVerified=liveMultiplierGlyphDetector.inspect(frame,planePresent,frameNowMs)
         if(planePresent) missing=0 else missing++
 
         // Track aircraft movement on the same fixed-time cadence as visual change.
@@ -377,27 +377,24 @@ class ScreenMonitorService : Service() {
             // confirmation again on the red-plane/scene detector: those are the exact
             // signals that can be absent in very short rounds and in some layouts.
             val ocrLive=textVerifier.isVerified()
-            // Large white multiplier glyphs provide a low-latency identity anchor
-            // when ML Kit OCR is still processing its previous asynchronous frame.
+            // The visual glyph is only an identity fallback when the aircraft
+            // has independently demonstrated a stable directional track.
+            val visualMultiplierLive=IndicatorVisualMultiplierArmingPolicy.isCandidate(
+                glyphVerified=visualMultiplierGlyphVerified,
+                planeMotionScore=state.planeMotionScore,
+                measuredMovement=lastMove
+            )
             val textLive=ocrLive || visualMultiplierLive
-            // When OCR is temporarily unavailable, retain the stricter fallback:
-            // a mature, continuous track of an actually moving aircraft plus chart scene.
+            // Restore the established aircraft-only fallback: the scene detector
+            // must confirm a mature continuous track, not merely a red component.
             val landscapeLayout=w>h
-            val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.015
-            // Portrait one-point-something rounds can finish before ML Kit returns
-            // its first OCR result. In that layout, a compact red aircraft track
-            // with repeated directional motion plus a live chart scene is the
-            // independent fallback; requiring the extra central appearance gate
-            // (0.07) suppressed valid low-multiplier rounds.
-            val movingAircraftLive = IndicatorMovingAircraftPolicy.isCandidate(
-                isLandscape=landscapeLayout,
-                planePresent=planePresent,
+            val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
+            val movingAircraftLive=IndicatorMovingAircraftPolicy.isCandidate(
                 detectorLive=state.isLive,
                 sceneScore=state.sceneScore,
                 planeScore=state.planeScore,
                 multiplierVisualScore=state.multiplierVisualScore,
                 planeMotionScore=state.planeMotionScore,
-                measuredMovement=lastMove,
                 chartAppearanceFloor=chartAppearanceFloor
             )
             val visualLive=textLive || movingAircraftLive
@@ -713,21 +710,19 @@ class ScreenMonitorService : Service() {
                 // previously reported the short-portrait path as inactive even when
                 // the production detector had already armed the round.
                 val debugTextLive = textVerifier.isVerified()
-                val debugVisualMultiplierLive = liveMultiplierGlyphDetector.isVerified(frameNowMs)
-                val debugMovingAircraftLive = if (debugLandscapeLayout) {
-                    state.isLive &&
-                        state.sceneScore >= 0.16 &&
-                        state.planeScore >= 0.08 &&
-                        state.multiplierVisualScore >= debugChartFloor &&
-                        state.planeMotionScore >= 0.35
-                } else {
-                    planePresent &&
-                        state.sceneScore >= 0.28 &&
-                        state.planeScore >= 0.35 &&
-                        state.multiplierVisualScore >= debugChartFloor &&
-                        state.planeMotionScore >= 0.20 &&
-                        lastMove >= 0.035
-                }
+                val debugVisualMultiplierLive = IndicatorVisualMultiplierArmingPolicy.isCandidate(
+                    glyphVerified=liveMultiplierGlyphDetector.isVerified(frameNowMs),
+                    planeMotionScore=state.planeMotionScore,
+                    measuredMovement=lastMove
+                )
+                val debugMovingAircraftLive = IndicatorMovingAircraftPolicy.isCandidate(
+                    detectorLive=state.isLive,
+                    sceneScore=state.sceneScore,
+                    planeScore=state.planeScore,
+                    multiplierVisualScore=state.multiplierVisualScore,
+                    planeMotionScore=state.planeMotionScore,
+                    chartAppearanceFloor=debugChartFloor
+                )
                 val debugVisualLive = !endConfirmed && (debugTextLive || debugVisualMultiplierLive || debugMovingAircraftLive)
                 val debugTrend = changeTrend(indicatorChanges, frameNowMs)
                 val debugCandidate = (debugTrend * 0.36 + central * 0.24 +

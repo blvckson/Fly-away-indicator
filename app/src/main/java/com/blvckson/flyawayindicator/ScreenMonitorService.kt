@@ -466,6 +466,7 @@ class ScreenMonitorService : Service() {
         var diagnosticStrongVisualSurge = false
         var diagnosticLateFlightMultiSignal = false
         var diagnosticStrongShortRoundSignal = false
+        var diagnosticFastShortRoundSignal = false
         var diagnosticTerminalMotionSurge = false
         var diagnosticLateFlightRegion = false
         var diagnosticUpRightEvidence = false
@@ -540,6 +541,18 @@ class ScreenMonitorService : Service() {
                 shortFlightRegion && central>=0.12 &&
                 movementEvidence && upRightEvidence
             diagnosticStrongShortRoundSignal = strongShortRoundSignal
+            val fastShortRoundSignal = PreFlyAwayEvidencePolicy.isFastShortRoundSignal(
+                roundElapsedMs = roundElapsedMs,
+                trend = indicatorTrend,
+                candidate = candidate,
+                central = central,
+                measuredMovement = lastMove,
+                planeMotionScore = state.planeMotionScore,
+                planeEvidence = planeEvidence,
+                evidenceCount = evidenceCount,
+                pairedEvidence = pairedEvidence
+            )
+            diagnosticFastShortRoundSignal = fastShortRoundSignal
 
             val terminalMotionSurge=lateFlightRegion && upRightEvidence &&
                 indicatorTrend>=0.45 &&
@@ -577,7 +590,7 @@ class ScreenMonitorService : Service() {
                 evidenceCount>=3 && pairedEvidence &&
                 lateFlightRegion && upRightEvidence) ||
                 lateFlightMultiSignal ||
-                strongShortRoundSignal || terminalMotionSurge
+                strongShortRoundSignal || fastShortRoundSignal || terminalMotionSurge
             diagnosticPreEvidence = preEvidence
 
             if(preEvidence){
@@ -594,7 +607,7 @@ class ScreenMonitorService : Service() {
                     // corroborated evidence the shorter 180ms confirmation span so
                     // modest frame-to-frame gate flicker does not erase a valid
                     // pre-fly-away event. It still requires two distinct positives.
-                    strongSignal=strongShortRoundSignal || lateFlightMultiSignal
+                    strongSignal=strongShortRoundSignal || fastShortRoundSignal || lateFlightMultiSignal
                 )){
                 indicatorPreDetected=true
             }
@@ -705,7 +718,7 @@ class ScreenMonitorService : Service() {
             // Keep this instrumentation debug-only so production capture is unaffected.
             if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
                 val debugLandscapeLayout = w > h
-                val debugChartFloor = if (debugLandscapeLayout) 0.008 else 0.015
+                val debugChartFloor = if (debugLandscapeLayout) 0.008 else 0.07
                 // Mirror the exact production arming predicate. Stale debug gates
                 // previously reported the short-portrait path as inactive even when
                 // the production detector had already armed the round.
@@ -798,6 +811,7 @@ class ScreenMonitorService : Service() {
                         .putExtra("strongVisualSurge", diagnosticStrongVisualSurge)
                         .putExtra("lateFlightMultiSignal", diagnosticLateFlightMultiSignal)
                         .putExtra("strongShortRoundSignal", diagnosticStrongShortRoundSignal)
+                        .putExtra("fastShortRoundSignal", diagnosticFastShortRoundSignal)
                         .putExtra("terminalMotionSurge", diagnosticTerminalMotionSurge)
                         .putExtra("lateFlightRegion", diagnosticLateFlightRegion)
                         .putExtra("upRightEvidence", diagnosticUpRightEvidence)

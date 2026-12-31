@@ -77,4 +77,64 @@ class PreFlyAwayEvidencePolicyTest {
         assertFalse(evaluate(candidate = 0.24))
         assertFalse(evaluate(candidate = 0.20, baselineScore = 0.20))
     }
+
+    @Test
+    fun acceptsCorroboratedFastShortFlightEvidenceWithinEarlyWindow() {
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isFastShortRoundSignal(
+                roundElapsedMs = 134L,
+                trend = 0.35055,
+                candidate = 0.397,
+                central = 0.22316,
+                measuredMovement = 0.17137,
+                planeMotionScore = 0.75,
+                planeEvidence = true,
+                evidenceCount = 3,
+                pairedEvidence = true
+            )
+        )
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isFastShortRoundSignal(
+                roundElapsedMs = 397L,
+                trend = 0.43505,
+                candidate = 0.412,
+                central = 0.11471,
+                measuredMovement = 0.21696,
+                planeMotionScore = 0.75,
+                planeEvidence = true,
+                evidenceCount = 3,
+                pairedEvidence = true
+            )
+        )
+    }
+
+    @Test
+    fun fastShortPathRejectsWeakUnpairedOrLateEvidence() {
+        fun evaluate(
+            roundElapsedMs: Long = 397L,
+            trend: Double = 0.43505,
+            candidate: Double = 0.412,
+            central: Double = 0.11471,
+            movement: Double = 0.21696,
+            planeMotion: Double = 0.75,
+            planeEvidence: Boolean = true,
+            evidenceCount: Int = 3,
+            paired: Boolean = true
+        ) = PreFlyAwayEvidencePolicy.isFastShortRoundSignal(
+            roundElapsedMs, trend, candidate, central, movement,
+            planeMotion, planeEvidence, evidenceCount, paired
+        )
+
+        assertFalse(evaluate(roundElapsedMs = 99L))
+        assertFalse(evaluate(roundElapsedMs = 701L))
+        assertFalse(evaluate(trend = 0.3499))
+        assertFalse(evaluate(candidate = 0.3799))
+        assertFalse(evaluate(central = 0.1099))
+        assertFalse(evaluate(movement = 0.1499))
+        assertFalse(evaluate(planeMotion = 0.6999))
+        assertFalse(evaluate(planeEvidence = false))
+        assertFalse(evaluate(evidenceCount = 2))
+        assertFalse(evaluate(paired = false))
+    }
+
 }

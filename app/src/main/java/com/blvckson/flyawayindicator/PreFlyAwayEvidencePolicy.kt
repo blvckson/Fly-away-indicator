@@ -45,4 +45,32 @@ internal object PreFlyAwayEvidencePolicy {
             evidenceCount >= 2 &&
             pairedEvidence
     }
+    /**
+     * Very short completed flights can end before the aircraft reaches the
+     * upper-right region used by the normal and late-flight paths. This path
+     * is deliberately confined to the first 700ms after a verified round arm
+     * and requires a fast, directionally consistent aircraft track plus three
+     * independent signal groups and corroborating chart/trend evidence.
+     */
+    fun isFastShortRoundSignal(
+        roundElapsedMs: Long,
+        trend: Double,
+        candidate: Double,
+        central: Double,
+        measuredMovement: Double,
+        planeMotionScore: Double,
+        planeEvidence: Boolean,
+        evidenceCount: Int,
+        pairedEvidence: Boolean
+    ): Boolean =
+        roundElapsedMs in 100L..700L &&
+            trend >= 0.35 &&
+            candidate >= 0.38 &&
+            central >= 0.11 &&
+            measuredMovement >= 0.15 &&
+            planeMotionScore >= 0.70 &&
+            planeEvidence &&
+            evidenceCount >= 3 &&
+            pairedEvidence
+
 }

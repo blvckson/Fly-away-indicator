@@ -556,7 +556,7 @@ class ScreenMonitorService : Service() {
             val immediateFastShortRoundSignal =
                 PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
                     roundElapsedMs = roundElapsedMs,
-                    glyphVerified = visualMultiplierLive,
+                    glyphVerified = visualMultiplierGlyphVerified,
                     trend = indicatorTrend,
                     candidate = candidate,
                     central = central,

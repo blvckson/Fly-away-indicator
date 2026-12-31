@@ -137,4 +137,54 @@ class PreFlyAwayEvidencePolicyTest {
         assertFalse(evaluate(paired = false))
     }
 
+
+    @Test
+    fun immediateFastShortPathAcceptsTheCorroboratedSingleEarlyObservation() {
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 219L,
+                glyphVerified = true,
+                trend = 0.42182,
+                candidate = 0.388413,
+                central = 0.13474,
+                measuredMovement = 0.11009,
+                planeMotionScore = 0.50,
+                planeEvidence = true,
+                evidenceCount = 3,
+                pairedEvidence = true
+            )
+        )
+    }
+
+    @Test
+    fun immediateFastShortPathRejectsTheLongRoundFalseStartAndWeakEvidence() {
+        fun evaluate(
+            elapsed: Long = 219L,
+            glyph: Boolean = true,
+            trend: Double = 0.42182,
+            candidate: Double = 0.388413,
+            central: Double = 0.13474,
+            movement: Double = 0.11009,
+            motion: Double = 0.50,
+            plane: Boolean = true,
+            signals: Int = 3,
+            paired: Boolean = true
+        ) = PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+            elapsed, glyph, trend, candidate, central, movement,
+            motion, plane, signals, paired
+        )
+
+        assertFalse(evaluate(glyph = false))
+        assertFalse(evaluate(elapsed = 149L))
+        assertFalse(evaluate(elapsed = 301L))
+        assertFalse(evaluate(trend = 0.3999))
+        assertFalse(evaluate(candidate = 0.3799))
+        assertFalse(evaluate(central = 0.1299))
+        assertFalse(evaluate(movement = 0.0999))
+        assertFalse(evaluate(motion = 0.4999))
+        assertFalse(evaluate(plane = false))
+        assertFalse(evaluate(signals = 2))
+        assertFalse(evaluate(paired = false))
+    }
+
 }

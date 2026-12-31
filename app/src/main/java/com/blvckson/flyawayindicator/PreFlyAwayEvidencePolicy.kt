@@ -73,4 +73,36 @@ internal object PreFlyAwayEvidencePolicy {
             evidenceCount >= 3 &&
             pairedEvidence
 
+    /**
+     * A very short round can finish before a second warning observation arrives.
+     * Permit one immediate warning only inside a narrow early-round window and
+     * only when a verified multiplier glyph, moving aircraft, measured movement,
+     * chart change, rising trend, and independent paired evidence all agree.
+     *
+     * This is intentionally stricter than the two-sample path and is not a
+     * generic fallback for ordinary rounds.
+     */
+    fun isImmediateFastShortRoundSignal(
+        roundElapsedMs: Long,
+        glyphVerified: Boolean,
+        trend: Double,
+        candidate: Double,
+        central: Double,
+        measuredMovement: Double,
+        planeMotionScore: Double,
+        planeEvidence: Boolean,
+        evidenceCount: Int,
+        pairedEvidence: Boolean
+    ): Boolean =
+        roundElapsedMs in 150L..300L &&
+            glyphVerified &&
+            trend >= 0.40 &&
+            candidate >= 0.38 &&
+            central >= 0.13 &&
+            measuredMovement >= 0.10 &&
+            planeMotionScore >= 0.50 &&
+            planeEvidence &&
+            evidenceCount >= 3 &&
+            pairedEvidence
+
 }

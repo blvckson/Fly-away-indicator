@@ -466,6 +466,7 @@ class ScreenMonitorService : Service() {
         var diagnosticLateFlightMultiSignal = false
         var diagnosticStrongShortRoundSignal = false
         var diagnosticFastShortRoundSignal = false
+        var diagnosticImmediateFastShortRoundSignal = false
         var diagnosticTerminalMotionSurge = false
         var diagnosticLateFlightRegion = false
         var diagnosticUpRightEvidence = false
@@ -552,6 +553,20 @@ class ScreenMonitorService : Service() {
                 pairedEvidence = pairedEvidence
             )
             diagnosticFastShortRoundSignal = fastShortRoundSignal
+            val immediateFastShortRoundSignal =
+                PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                    roundElapsedMs = roundElapsedMs,
+                    glyphVerified = visualMultiplierLive,
+                    trend = indicatorTrend,
+                    candidate = candidate,
+                    central = central,
+                    measuredMovement = lastMove,
+                    planeMotionScore = state.planeMotionScore,
+                    planeEvidence = planeEvidence,
+                    evidenceCount = evidenceCount,
+                    pairedEvidence = pairedEvidence
+                )
+            diagnosticImmediateFastShortRoundSignal = immediateFastShortRoundSignal
 
             val terminalMotionSurge=lateFlightRegion && upRightEvidence &&
                 indicatorTrend>=0.45 &&
@@ -589,7 +604,8 @@ class ScreenMonitorService : Service() {
                 evidenceCount>=3 && pairedEvidence &&
                 lateFlightRegion && upRightEvidence) ||
                 lateFlightMultiSignal ||
-                strongShortRoundSignal || fastShortRoundSignal || terminalMotionSurge
+                strongShortRoundSignal || fastShortRoundSignal ||
+                immediateFastShortRoundSignal || terminalMotionSurge
             diagnosticPreEvidence = preEvidence
 
             if(preEvidence){
@@ -598,14 +614,16 @@ class ScreenMonitorService : Service() {
             // Preserve the warning-confirmation window across brief aircraft/OCR
             // dropouts. This does not weaken the evidence gate or allow one noisy
             // frame to warn: confirmation still needs multiple positives over time.
-            if(indicatorPreEvidenceContinuity.observe(
+            if(immediateFastShortRoundSignal){
+                // This single-frame exception is confined to a fully corroborated
+                // 150–300ms short-flight signature. The one-warning-per-round latch
+                // still prevents duplicates.
+                indicatorPreDetected=true
+            }else if(indicatorPreEvidenceContinuity.observe(
                     evidence=preEvidence,
                     nowMs=nowMs,
-                    // The late-flight multi-signal path has already passed strict
-                    // independent plane/scene/movement corroboration. Give that
-                    // corroborated evidence the shorter 180ms confirmation span so
-                    // modest frame-to-frame gate flicker does not erase a valid
-                    // pre-fly-away event. It still requires two distinct positives.
+                    // Corroborated temporal paths retain the shorter 180ms hold.
+                    // Ordinary evidence still requires the normal 350ms span.
                     strongSignal=strongShortRoundSignal || fastShortRoundSignal || lateFlightMultiSignal
                 )){
                 indicatorPreDetected=true
@@ -811,6 +829,7 @@ class ScreenMonitorService : Service() {
                         .putExtra("lateFlightMultiSignal", diagnosticLateFlightMultiSignal)
                         .putExtra("strongShortRoundSignal", diagnosticStrongShortRoundSignal)
                         .putExtra("fastShortRoundSignal", diagnosticFastShortRoundSignal)
+                        .putExtra("immediateFastShortRoundSignal", diagnosticImmediateFastShortRoundSignal)
                         .putExtra("terminalMotionSurge", diagnosticTerminalMotionSurge)
                         .putExtra("lateFlightRegion", diagnosticLateFlightRegion)
                         .putExtra("upRightEvidence", diagnosticUpRightEvidence)

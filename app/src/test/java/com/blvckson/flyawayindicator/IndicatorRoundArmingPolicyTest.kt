@@ -21,7 +21,7 @@ class IndicatorRoundArmingPolicyTest {
     }
 
     @Test
-    fun movingAircraftFallbackStillRequiresTwoSamplesAndFourHundredMilliseconds() {
+    fun movingAircraftFallbackStillRequiresTwoSamplesAndTwoHundredMilliseconds() {
         fun evaluate(samples: Int, now: Long) =
             IndicatorRoundArmingPolicy.shouldArm(
                 verifiedChartMultiplier = false,
@@ -34,8 +34,8 @@ class IndicatorRoundArmingPolicyTest {
             )
 
         assertFalse(evaluate(samples = 1, now = 1_500L))
-        assertFalse(evaluate(samples = 2, now = 1_399L))
-        assertTrue(evaluate(samples = 2, now = 1_400L))
+        assertFalse(evaluate(samples = 2, now = 1_199L))
+        assertTrue(evaluate(samples = 2, now = 1_200L))
     }
 
     @Test

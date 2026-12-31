@@ -300,6 +300,50 @@ class PreFlyAwayEvidencePolicyTest {
         )
     }
 
+
+    @Test
+    fun narrowSecondPortraitBandKeepsObservedShortRoundsAndRejectsLongLookalikes() {
+        fun evaluate(
+            x: Double,
+            y: Double,
+            trend: Double,
+            candidate: Double,
+            central: Double,
+            movement: Double
+        ) = PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+            roundElapsedMs = 0L,
+            isPortrait = true,
+            glyphVerified = true,
+            planeXFraction = x,
+            planeYFraction = y,
+            trend = trend,
+            candidate = candidate,
+            central = central,
+            measuredMovement = movement,
+            planeMotionScore = 0.50,
+            planeEvidence = true,
+            evidenceCount = 4,
+            pairedEvidence = true
+        )
+
+        // Short completed rounds with independently observed 350–2,000ms leads.
+        assertTrue(evaluate(0.230885, 0.428801, 0.781505, 0.535676, 0.177611, 0.144126)) // C-R14
+        assertTrue(evaluate(0.219940, 0.431268, 0.709488, 0.506277, 0.196246, 0.108010)) // C-R17
+        assertTrue(evaluate(0.217326, 0.431633, 0.663985, 0.501307, 0.204393, 0.150993)) // C-R23
+        assertTrue(evaluate(0.205321, 0.431827, 0.674116, 0.507648, 0.224949, 0.140808)) // C-R31
+
+        // Longer rounds with the same approximate aircraft location must not
+        // trigger on their early arming frame; all were >2,000ms before FLEW AWAY.
+        assertFalse(evaluate(0.230356, 0.429881, 0.712364, 0.514484, 0.170970, 0.168181)) // C-R07, movement too high
+        assertFalse(evaluate(0.212643, 0.431794, 0.671316, 0.498870, 0.227156, 0.103086)) // C-R12
+        assertFalse(evaluate(0.212867, 0.431627, 0.665486, 0.499638, 0.202041, 0.143515)) // C-R15
+        assertFalse(evaluate(0.208274, 0.432156, 0.593485, 0.504542, 0.340807, 0.132245)) // C-R18
+        assertFalse(evaluate(0.206351, 0.432451, 0.564312, 0.494294, 0.346903, 0.126750)) // C-R24
+        assertFalse(evaluate(0.219742, 0.431187, 0.630913, 0.487972, 0.205543, 0.143238)) // C-R27
+        assertFalse(evaluate(0.227051, 0.431373, 0.587663, 0.511704, 0.356151, 0.157588)) // C-R29
+        assertFalse(evaluate(0.204912, 0.432510, 0.587098, 0.494997, 0.352223, 0.086854)) // C-R39
+    }
+
     @Test
     fun armFrameShortPortraitPathRejectsKnownLongRoundLookalikes() {
         fun evaluate(

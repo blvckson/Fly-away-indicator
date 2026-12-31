@@ -120,11 +120,12 @@ internal object PreFlyAwayEvidencePolicy {
                     trend >= 0.30 &&
                     candidate >= 0.38 &&
                     central >= 0.05
-            planeXFraction in 0.0..0.25 ->
-                measuredMovement in 0.07..0.16 &&
-                    trend >= 0.30 &&
-                    candidate >= 0.475 &&
-                    central >= 0.07
+            planeXFraction in 0.205..0.25 ->
+                planeYFraction <= 0.432 &&
+                    measuredMovement in 0.10..0.16 &&
+                    trend >= 0.66 &&
+                    candidate >= 0.501 &&
+                    central >= 0.05
             else -> false
         }
     }

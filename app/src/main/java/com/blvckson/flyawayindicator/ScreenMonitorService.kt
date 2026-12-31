@@ -116,7 +116,6 @@ class ScreenMonitorService : Service() {
     private var indicatorLiveSinceMs=0L
     private var indicatorNoLiveSinceMs=0L
     private var indicatorRoundStartedAtMs=0L
-    private var indicatorRoundArmedAtMs=0L
     private var indicatorBaselineStartedAtMs=0L
     private val indicatorPreEvidenceContinuity = PreFlyEvidenceContinuity()
     private var indicatorPreScore=0.0
@@ -203,7 +202,6 @@ class ScreenMonitorService : Service() {
         indicatorLiveSinceMs=0L
         indicatorNoLiveSinceMs=0L
         indicatorRoundStartedAtMs=0L
-        indicatorRoundArmedAtMs=0L
         indicatorBaselineStartedAtMs=0L
         indicatorPreEvidenceContinuity.reset()
         indicatorPreScore=0.0
@@ -343,7 +341,6 @@ class ScreenMonitorService : Service() {
             indicatorLiveSinceMs=0L
             indicatorNoLiveSinceMs=0L
             indicatorRoundStartedAtMs=0L
-        indicatorRoundArmedAtMs=0L
             indicatorBaselineStartedAtMs=0L
             indicatorPreEvidenceContinuity.reset()
             indicatorPreScore=0.0
@@ -425,13 +422,7 @@ class ScreenMonitorService : Service() {
                     }
                     // A new round receives a fresh, time-normalized baseline.
                     indicatorRoundActive=true
-                    // Score elapsed time from the first live candidate, not the later
-                    // frame on which stability/verification finally arms the round.
-                    indicatorRoundStartedAtMs=IndicatorRoundTimingPolicy.roundStartAtMs(
-                        firstLiveObservedAtMs=indicatorLiveSinceMs,
-                        armedAtMs=nowMs
-                    )
-                    indicatorRoundArmedAtMs=nowMs
+                    indicatorRoundStartedAtMs=nowMs
                     indicatorBaselineStartedAtMs=nowMs
                     indicatorLiveSinceMs=0L
                     indicatorNoLiveSinceMs=0L
@@ -484,7 +475,6 @@ class ScreenMonitorService : Service() {
         var diagnosticEvidenceCount = 0
         var diagnosticPairedEvidence = false
         var diagnosticRoundElapsedMs = 0L
-        var diagnosticArmElapsedMs = 0L
 
         if(indicatorRoundActive && indicatorMetricSample){
             indicatorFrames++
@@ -540,9 +530,7 @@ class ScreenMonitorService : Service() {
                 lastMove>=0.045 &&
                 state.planeMotionScore>=0.35
             diagnosticUpRightEvidence = upRightEvidence
-            val roundElapsedMs=IndicatorRoundTimingPolicy.elapsedMs(nowMs, indicatorRoundStartedAtMs)
-            val armElapsedMs=IndicatorRoundTimingPolicy.elapsedMs(nowMs, indicatorRoundArmedAtMs)
-            diagnosticArmElapsedMs = armElapsedMs
+            val roundElapsedMs=nowMs-indicatorRoundStartedAtMs
             diagnosticRoundElapsedMs = roundElapsedMs
             val shortFlightRegion=planePresent &&
                 state.planeX>=w*0.56f && state.planeY<=h*0.46f
@@ -567,9 +555,7 @@ class ScreenMonitorService : Service() {
             diagnosticFastShortRoundSignal = fastShortRoundSignal
             val immediateFastShortRoundSignal =
                 PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
-                    // This narrow exception remains relative to the arm frame; all
-                    // other elapsed-time gates use the first observed live candidate.
-                    roundElapsedMs = armElapsedMs,
+                    roundElapsedMs = roundElapsedMs,
                     isPortrait = h > w,
                     glyphVerified = visualMultiplierGlyphVerified,
                     planeXFraction = if (planePresent) state.planeX.toDouble() / w else Double.NaN,
@@ -633,7 +619,7 @@ class ScreenMonitorService : Service() {
             // frame to warn: confirmation still needs multiple positives over time.
             if(immediateFastShortRoundSignal){
                 // This single-frame exception is confined to a fully corroborated
-                // arm-frame short-flight signature. The one-warning-per-round latch
+                // 150–300ms short-flight signature. The one-warning-per-round latch
                 // still prevents duplicates.
                 indicatorPreDetected=true
             }else if(indicatorPreEvidenceContinuity.observe(
@@ -657,7 +643,6 @@ class ScreenMonitorService : Service() {
                 indicatorLiveSinceMs=0L
                 indicatorNoLiveSinceMs=0L
                 indicatorRoundStartedAtMs=0L
-        indicatorRoundArmedAtMs=0L
                 indicatorBaselineStartedAtMs=0L
                 indicatorPreEvidenceContinuity.reset()
                 liveMultiplierGlyphDetector.reset()
@@ -856,7 +841,6 @@ class ScreenMonitorService : Service() {
                         .putExtra("evidenceCount", diagnosticEvidenceCount)
                         .putExtra("pairedEvidence", diagnosticPairedEvidence)
                         .putExtra("gateRoundElapsedMs", diagnosticRoundElapsedMs)
-                        .putExtra("gateArmElapsedMs", diagnosticArmElapsedMs)
                         .putExtra("preHold", preHold)
                         .putExtra("warningScoringActive", indicatorRoundActive)
                         .putExtra("warningPathReady", indicatorRoundActive && debugBaselineReady)

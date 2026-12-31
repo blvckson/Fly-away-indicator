@@ -176,6 +176,45 @@ class PreFlyAwayEvidencePolicyTest {
         )
     }
 
+
+    @Test
+    fun acceptsObservedShortRoundAtNarrowCandidateBoundary() {
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.29092,
+                planeYFraction = 0.43202,
+                trend = 0.40530,
+                candidate = 0.4159658339935038,
+                central = 0.28005,
+                measuredMovement = 0.10385,
+                planeMotionScore = 0.75,
+                planeEvidence = true,
+                evidenceCount = 3,
+                pairedEvidence = true
+            )
+        )
+        assertFalse(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.29092,
+                planeYFraction = 0.43202,
+                trend = 0.40530,
+                candidate = 0.4149,
+                central = 0.28005,
+                measuredMovement = 0.10385,
+                planeMotionScore = 0.75,
+                planeEvidence = true,
+                evidenceCount = 3,
+                pairedEvidence = true
+            )
+        )
+    }
+
     @Test
     fun armFrameShortPortraitPathRejectsKnownLongRoundLookalikes() {
         fun evaluate(

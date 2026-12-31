@@ -108,9 +108,9 @@ internal object PreFlyAwayEvidencePolicy {
         // with the same general position but a weaker early candidate score.
         return when {
             planeXFraction > 0.25 && planeXFraction <= 0.30 ->
-                measuredMovement in 0.06..0.12 &&
+                measuredMovement in 0.05..0.20 &&
                     trend >= 0.30 &&
-                    candidate >= 0.415 &&
+                    candidate >= 0.38 &&
                     central >= 0.05
             planeXFraction in 0.0..0.25 ->
                 measuredMovement in 0.07..0.16 &&

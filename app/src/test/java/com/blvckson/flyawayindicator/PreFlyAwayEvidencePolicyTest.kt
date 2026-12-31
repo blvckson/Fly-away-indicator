@@ -215,6 +215,47 @@ class PreFlyAwayEvidencePolicyTest {
         )
     }
 
+
+    @Test
+    fun armFrameShortPortraitPathAcceptsObservedAndroid81CaptureVariations() {
+        fun evaluate(
+            elapsed: Long,
+            x: Double,
+            y: Double,
+            trend: Double,
+            candidate: Double,
+            central: Double,
+            movement: Double,
+            planeMotion: Double
+        ) = PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+            roundElapsedMs = elapsed,
+            isPortrait = true,
+            glyphVerified = true,
+            planeXFraction = x,
+            planeYFraction = y,
+            trend = trend,
+            candidate = candidate,
+            central = central,
+            measuredMovement = movement,
+            planeMotionScore = planeMotion,
+            planeEvidence = true,
+            evidenceCount = 3,
+            pairedEvidence = true
+        )
+
+        // Run 793, 12-31: first sample at arm, movement 0.06253, candidate 0.38188.
+        assertTrue(evaluate(0L, 0.28177, 0.43228, 0.36632, 0.381884, 0.23439, 0.06253, 0.50))
+        // Run 791: arm-frame sample, movement 0.10385, candidate 0.41597.
+        assertTrue(evaluate(0L, 0.29092, 0.43202, 0.40530, 0.415966, 0.28005, 0.10385, 0.75))
+        // Run 792: first metric sample 127ms after arm, movement 0.17172.
+        assertTrue(evaluate(127L, 0.29092, 0.43202, 0.53712, 0.464698, 0.22316, 0.17172, 0.75))
+
+        assertFalse(evaluate(0L, 0.28177, 0.43228, 0.36632, 0.3799, 0.23439, 0.06253, 0.50))
+        assertFalse(evaluate(0L, 0.28177, 0.43228, 0.36632, 0.381884, 0.23439, 0.0499, 0.50))
+        assertFalse(evaluate(0L, 0.28177, 0.43228, 0.36632, 0.381884, 0.23439, 0.2001, 0.50))
+        assertFalse(evaluate(151L, 0.28177, 0.43228, 0.36632, 0.381884, 0.23439, 0.06253, 0.50))
+    }
+
     @Test
     fun armFrameShortPortraitPathRejectsKnownLongRoundLookalikes() {
         fun evaluate(

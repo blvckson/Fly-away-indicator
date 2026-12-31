@@ -390,7 +390,11 @@ class ScreenMonitorService : Service() {
             val visualMultiplierLive=IndicatorVisualMultiplierArmingPolicy.isCandidate(
                 glyphVerified=visualMultiplierGlyphVerified,
                 planeMotionScore=state.planeMotionScore,
-                measuredMovement=lastMove
+                measuredMovement=lastMove,
+                // Portrait rounds can be very short: keep the directional track
+                // requirement, but accept the first stable 0.025 displacement
+                // sample rather than waiting for a later 0.035 sample.
+                minimumMovement=if(h>w) 0.025 else 0.035
             )
             val textLive=ocrLive || visualMultiplierLive
             // Restore the established aircraft-only fallback: the scene detector
@@ -756,7 +760,8 @@ class ScreenMonitorService : Service() {
                 val debugVisualMultiplierLive = IndicatorVisualMultiplierArmingPolicy.isCandidate(
                     glyphVerified=liveMultiplierGlyphDetector.isVerified(frameNowMs),
                     planeMotionScore=state.planeMotionScore,
-                    measuredMovement=lastMove
+                    measuredMovement=lastMove,
+                    minimumMovement=if(h>w) 0.025 else 0.035
                 )
                 val debugMovingAircraftLive = IndicatorMovingAircraftPolicy.isCandidate(
                     detectorLive=state.isLive,

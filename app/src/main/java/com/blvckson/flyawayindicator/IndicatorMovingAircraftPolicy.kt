@@ -36,9 +36,10 @@ internal object IndicatorVisualMultiplierArmingPolicy {
     fun isCandidate(
         glyphVerified: Boolean,
         planeMotionScore: Double,
-        measuredMovement: Double
+        measuredMovement: Double,
+        minimumMovement: Double = 0.035
     ): Boolean =
         glyphVerified &&
             planeMotionScore >= 0.50 &&
-            measuredMovement >= 0.035
+            measuredMovement >= minimumMovement
 }

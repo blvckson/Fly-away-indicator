@@ -56,6 +56,34 @@ class IndicatorMovingAircraftPolicyTest {
         )
     }
 
+
+    @Test
+    fun portraitGlyphArmingCanUseEarlierMotionFloorButDefaultRemainsStrict() {
+        assertFalse(
+            IndicatorVisualMultiplierArmingPolicy.isCandidate(
+                glyphVerified = true,
+                planeMotionScore = 0.50,
+                measuredMovement = 0.0249
+            )
+        )
+        assertTrue(
+            IndicatorVisualMultiplierArmingPolicy.isCandidate(
+                glyphVerified = true,
+                planeMotionScore = 0.50,
+                measuredMovement = 0.025,
+                minimumMovement = 0.025
+            )
+        )
+        assertFalse(
+            IndicatorVisualMultiplierArmingPolicy.isCandidate(
+                glyphVerified = true,
+                planeMotionScore = 0.49,
+                measuredMovement = 0.03,
+                minimumMovement = 0.025
+            )
+        )
+    }
+
     @Test
     fun glyphArmingAcceptsCorroboratedDirectionalMovementAtBoundaries() {
         assertTrue(

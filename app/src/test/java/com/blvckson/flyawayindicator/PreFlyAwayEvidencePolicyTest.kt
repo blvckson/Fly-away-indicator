@@ -344,6 +344,65 @@ class PreFlyAwayEvidencePolicyTest {
         assertFalse(evaluate(0.204912, 0.432510, 0.587098, 0.494997, 0.352223, 0.086854)) // C-R39
     }
 
+
+    @Test
+    fun acceptsEarlierCorroboratedPortraitFrameBeforeStandardMovementFloor() {
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.26974,
+                planeYFraction = 0.43150,
+                trend = 0.34969,
+                candidate = 0.35503,
+                central = 0.17802,
+                measuredMovement = 0.02916,
+                planeMotionScore = 0.50,
+                planeEvidence = true,
+                evidenceCount = 2,
+                pairedEvidence = false,
+                planeChartCorroboration = true
+            )
+        )
+        assertFalse(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.26974,
+                planeYFraction = 0.43150,
+                trend = 0.34969,
+                candidate = 0.3499,
+                central = 0.17802,
+                measuredMovement = 0.02916,
+                planeMotionScore = 0.50,
+                planeEvidence = true,
+                evidenceCount = 2,
+                pairedEvidence = false,
+                planeChartCorroboration = true
+            )
+        )
+        assertFalse(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.26974,
+                planeYFraction = 0.43150,
+                trend = 0.34969,
+                candidate = 0.35503,
+                central = 0.17802,
+                measuredMovement = 0.02916,
+                planeMotionScore = 0.50,
+                planeEvidence = true,
+                evidenceCount = 2,
+                pairedEvidence = false,
+                planeChartCorroboration = false
+            )
+        )
+    }
+
     @Test
     fun armFrameShortPortraitPathRejectsKnownLongRoundLookalikes() {
         fun evaluate(

@@ -115,11 +115,21 @@ internal object PreFlyAwayEvidencePolicy {
         // band is stricter because those source clips include longer flights
         // with the same general position but a weaker early candidate score.
         return when {
-            planeXFraction > 0.25 && planeXFraction <= 0.30 ->
-                measuredMovement in 0.05..0.20 &&
-                    trend >= 0.30 &&
-                    candidate >= 0.38 &&
-                    central >= 0.05
+            planeXFraction > 0.25 && planeXFraction <= 0.30 -> {
+                val establishedThreeSignalPath =
+                    evidenceCount >= 3 && pairedEvidence &&
+                        measuredMovement in 0.05..0.20 &&
+                        trend >= 0.30 &&
+                        candidate >= 0.38 &&
+                        central >= 0.05
+                val earlyTwoSignalPath =
+                    evidenceCount >= 2 && planeChartCorroboration &&
+                        measuredMovement in 0.025..<0.05 &&
+                        trend >= 0.34 &&
+                        candidate >= 0.35 &&
+                        central >= 0.17
+                establishedThreeSignalPath || earlyTwoSignalPath
+            }
             planeXFraction in 0.205..0.25 ->
                 planeYFraction <= 0.432 &&
                     measuredMovement in 0.10..0.16 &&

@@ -42,10 +42,9 @@ class PreFlyAwayEvidencePolicyTest {
     }
 
     @Test
-    fun rejectsLateFlightFallbackBeforeMinimumRoundElapsedTimeButAllowsValidatedEarlyLateFlight() {
-        assertFalse(evaluate(roundElapsedMs = 1_199L))
-        assertTrue(evaluate(roundElapsedMs = 1_200L))
-        assertTrue(evaluate(roundElapsedMs = 2_000L))
+    fun rejectsLateFlightFallbackBeforeMinimumRoundElapsedTime() {
+        assertFalse(evaluate(roundElapsedMs = 4_799L))
+        assertTrue(evaluate(roundElapsedMs = 4_800L))
     }
 
     @Test

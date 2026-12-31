@@ -214,6 +214,7 @@ class AviatorVideoReplayActivity : Activity() {
                         "multiplierVisualScore=${source.getDoubleExtra("multiplierVisualScore", 0.0)}",
                         "multiplierSamples=${source.getIntExtra("multiplierSamples", 0)}",
                         "roundActive=${source.getBooleanExtra("roundActive", false)}",
+                        "monitoringActive=${source.getBooleanExtra("monitoringActive", false)}",
                         "roundStartGeneration=${source.getLongExtra("roundStartGeneration", 0L)}",
                         "roundEndGeneration=${source.getLongExtra("roundEndGeneration", 0L)}",
                         "indicatorFrames=${source.getIntExtra("indicatorFrames", 0)}",

@@ -47,6 +47,63 @@ class LiveScreenDetector {
     private var planeVelocityY = 0.0
     private var upRightHits = 0
 
+    // Monitoring is a session-level lifecycle. Individual round notifications may
+    // clear trajectory history, but they must never switch the monitor off.
+    @Volatile private var monitoringActive = false
+    private var currentRoundActive = false
+    private var monitoringActivationCount = 0
+    private var roundStartNotificationCount = 0
+    private var roundEndNotificationCount = 0
+
+    internal val isMonitoringActive: Boolean
+        get() = monitoringActive
+
+    internal val activationCountForTest: Int
+        get() = monitoringActivationCount
+
+    internal val roundStartCountForTest: Int
+        get() = roundStartNotificationCount
+
+    internal val roundEndCountForTest: Int
+        get() = roundEndNotificationCount
+
+    /**
+     * Announces the start of a round and activates monitoring only once per
+     * service session. The current visual track is preserved: it is the evidence
+     * that caused this round to be recognized in the first place.
+     *
+     * @return true only when this call activates the detector for the session.
+     */
+    fun notifyRoundStarted(): Boolean {
+        val activatedNow = !monitoringActive
+        if (activatedNow) {
+            monitoringActive = true
+            monitoringActivationCount++
+        }
+        currentRoundActive = true
+        roundStartNotificationCount++
+        return activatedNow
+    }
+
+    /**
+     * Announces a round end. The session remains active and GREEN; only the
+     * aircraft/candidate history tied to the completed round is cleared.
+     */
+    fun notifyRoundEnded() {
+        if (monitoringActive && currentRoundActive) {
+            roundEndNotificationCount++
+        }
+        currentRoundActive = false
+        clearRoundTracking()
+    }
+
+    /** Called only when the monitoring service/session itself is stopped. */
+    fun stopMonitoring() {
+        monitoringActive = false
+        currentRoundActive = false
+        clearRoundTracking()
+    }
+
     fun inspect(frame: Bitmap, nowMs: Long = SystemClock.elapsedRealtime()): LiveScreenState {
         val w = frame.width
         val h = frame.height
@@ -280,7 +337,15 @@ class LiveScreenDetector {
         )
     }
 
+    /**
+     * Compatibility reset for round-scoped visual history. It deliberately does
+     * not deactivate the monitor session.
+     */
     fun reset() {
+        clearRoundTracking()
+    }
+
+    private fun clearRoundTracking() {
         lastPlaneX = Float.NaN
         lastPlaneY = Float.NaN
         previousPlaneX = Float.NaN

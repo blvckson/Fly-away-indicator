@@ -116,7 +116,6 @@ class ScreenMonitorService : Service() {
     private var indicatorLiveSinceMs=0L
     private var indicatorNoLiveSinceMs=0L
     private var indicatorRoundStartedAtMs=0L
-        indicatorRoundArmedAtMs=0L
     private var indicatorRoundArmedAtMs=0L
     private var indicatorBaselineStartedAtMs=0L
     private val indicatorPreEvidenceContinuity = PreFlyEvidenceContinuity()
@@ -485,6 +484,7 @@ class ScreenMonitorService : Service() {
         var diagnosticEvidenceCount = 0
         var diagnosticPairedEvidence = false
         var diagnosticRoundElapsedMs = 0L
+        var diagnosticArmElapsedMs = 0L
 
         if(indicatorRoundActive && indicatorMetricSample){
             indicatorFrames++
@@ -542,6 +542,7 @@ class ScreenMonitorService : Service() {
             diagnosticUpRightEvidence = upRightEvidence
             val roundElapsedMs=IndicatorRoundTimingPolicy.elapsedMs(nowMs, indicatorRoundStartedAtMs)
             val armElapsedMs=IndicatorRoundTimingPolicy.elapsedMs(nowMs, indicatorRoundArmedAtMs)
+            diagnosticArmElapsedMs = armElapsedMs
             diagnosticRoundElapsedMs = roundElapsedMs
             val shortFlightRegion=planePresent &&
                 state.planeX>=w*0.56f && state.planeY<=h*0.46f
@@ -855,7 +856,7 @@ class ScreenMonitorService : Service() {
                         .putExtra("evidenceCount", diagnosticEvidenceCount)
                         .putExtra("pairedEvidence", diagnosticPairedEvidence)
                         .putExtra("gateRoundElapsedMs", diagnosticRoundElapsedMs)
-                        .putExtra("gateArmElapsedMs", armElapsedMs)
+                        .putExtra("gateArmElapsedMs", diagnosticArmElapsedMs)
                         .putExtra("preHold", preHold)
                         .putExtra("warningScoringActive", indicatorRoundActive)
                         .putExtra("warningPathReady", indicatorRoundActive && debugBaselineReady)

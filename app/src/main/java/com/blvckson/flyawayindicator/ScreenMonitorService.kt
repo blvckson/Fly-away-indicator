@@ -106,6 +106,9 @@ class ScreenMonitorService : Service() {
     // change when the capture/replay frame rate changes.
     private val indicatorChanges=ArrayDeque<Pair<Long,Double>>()
     private val indicatorBaseline=ArrayDeque<Double>()
+    // Session-level GREEN state is latched after the first live round. Per-round
+    // scoring state below may reset; this flag never does until service teardown.
+    private var indicatorMonitoringActive=false
     private var indicatorRoundActive=false
     private var indicatorRoundArmSource="none"
     private var indicatorLiveHits=0
@@ -186,7 +189,7 @@ class ScreenMonitorService : Service() {
      */
     private fun resetForDebugReplayFixture(){
         val nowMs=SystemClock.elapsedRealtime()
-        detector.reset()
+        detector.notifyRoundEnded()
         textVerifier.reset()
         recentChanges.clear()
         indicatorChanges.clear()
@@ -225,8 +228,14 @@ class ScreenMonitorService : Service() {
         lastFrame?.recycle()
         lastFrame=null
         lastFrameAtMs=0L
-        publish("WAITING FOR NEXT ROUND",false,
-            "Independent emulator fixture boundary reset; previous clip state cleared.")
+        publish(
+            if(indicatorMonitoringActive) "MONITORING — GREEN" else "WAITING FOR NEXT ROUND",
+            false,
+            if(indicatorMonitoringActive)
+                "Independent emulator fixture boundary. Per-round state cleared; detector session remains active."
+            else
+                "Independent emulator fixture boundary. Waiting for the first live round."
+        )
     }
 
     private fun startCapture(){
@@ -319,7 +328,9 @@ class ScreenMonitorService : Service() {
         val nowMs=frameNowMs
         if(!endConfirmed) indicatorEndLatched=false
         if(endConfirmed){
-            detector.reset()
+            // This is a round notification, not a monitor shutdown. Keep the
+            // detector session activated and clear only round-scoped tracking.
+            if(!indicatorEndLatched) detector.notifyRoundEnded()
             indicatorRoundActive=false
             indicatorRoundArmSource="none"
             indicatorLiveHits=0
@@ -339,8 +350,14 @@ class ScreenMonitorService : Service() {
                 indicatorEndCooldownUntil=nowMs+350L
                 indicatorEndLatched=true
             }
-            publish("WAITING FOR NEXT ROUND",false,
-                "Round-end marker detected. Indicator reset; waiting for fresh live-round evidence.")
+            publish(
+                if(indicatorMonitoringActive) "MONITORING — GREEN" else "WAITING FOR NEXT ROUND",
+                false,
+                if(indicatorMonitoringActive)
+                    "Round end confirmed. Detector remains active and is ready for the next round."
+                else
+                    "Round end confirmed before monitoring was activated; waiting for the first live round."
+            )
         }else{
             // Accept either a verified white multiplier in the chart or a
             // continuous moving-aircraft track. OCR gets a grace window for brief
@@ -376,6 +393,8 @@ class ScreenMonitorService : Service() {
                     endCooldownUntilMs=indicatorEndCooldownUntil
                 )
                 if(!indicatorRoundActive && shouldArmRound){
+                    detector.notifyRoundStarted()
+                    indicatorMonitoringActive=true
                     indicatorRoundArmSource=if(textLive) "ocr_chart_multiplier" else "tracked_aircraft"
                     // A new round receives a fresh, time-normalized baseline.
                     indicatorRoundActive=true
@@ -562,7 +581,7 @@ class ScreenMonitorService : Service() {
             // has actually gone away. No frame-count reset can split one long round
             // or re-arm a second warning after a brief detector miss.
             if(indicatorNoLiveSinceMs>0L && nowMs-indicatorNoLiveSinceMs>=1600L){
-                detector.reset()
+                detector.notifyRoundEnded()
                 indicatorRoundActive=false
                 indicatorRoundArmSource="none"
                 indicatorLiveHits=0
@@ -578,8 +597,14 @@ class ScreenMonitorService : Service() {
                 indicatorRoundHadActivity=false
                 indicatorBaseline.clear()
                 indicatorChanges.clear()
-                publish("WAITING FOR NEXT ROUND",false,
-                    "The live game screen disappeared for a sustained period. Indicator reset for the next round.")
+                publish(
+                    if(indicatorMonitoringActive) "MONITORING — GREEN" else "WAITING FOR NEXT ROUND",
+                    false,
+                    if(indicatorMonitoringActive)
+                        "The live round ended or left view. Detector session remains active and will track the next round."
+                    else
+                        "The live game screen disappeared before monitoring activated."
+                )
             }
         }
 
@@ -903,7 +928,13 @@ class ScreenMonitorService : Service() {
             overlay?.text=buildOverlayText(status,pre)
             overlay?.textSize=overlayTextSize
             overlay?.setTextColor(0xFFFFFFFF.toInt())
-            overlay?.setBackgroundColor(when { pre -> 0xFFE53935.toInt(); indicatorRoundActive || recording -> 0xFF2E7D32.toInt(); else -> 0xE6202124.toInt() })
+            overlay?.setBackgroundColor(
+            when {
+                pre -> 0xFFE53935.toInt()
+                indicatorMonitoringActive || indicatorRoundActive || recording -> 0xFF2E7D32.toInt()
+                else -> 0xE6202124.toInt()
+            }
+        )
         }
         sendBroadcast(Intent(ACTION_STATUS)
             .putExtra(EXTRA_STATUS,status)
@@ -914,7 +945,11 @@ class ScreenMonitorService : Service() {
     }
 
     private fun buildOverlayText(status:String,pre:Boolean):String {
-        val marker=if(pre) "● 🔴 " else if(recording) "● REC " else "● "
+        val marker=when {
+            pre -> "● 🔴 "
+            indicatorMonitoringActive || indicatorRoundActive || recording -> "● 🟢 "
+            else -> "● "
+        } + if(recording) "REC " else ""
         if(!overlayExpanded) return marker+status+"\nTap to expand · pinch to resize"
         val history=overlayEvents.toList().takeLast(5).joinToString("\n")
         val current=if(history.isBlank()) "Waiting for Aviator screen confirmation" else history
@@ -1117,6 +1152,8 @@ class ScreenMonitorService : Service() {
 
     override fun onDestroy(){
         try{finishRound()}catch(_:Throwable){}
+        detector.stopMonitoring()
+        indicatorMonitoringActive=false
         reader?.close();reader=null;projection?.stop();projection=null
         recorder?.release();recorder=null
         lastFrame?.recycle();lastFrame=null

@@ -23,6 +23,6 @@ internal object IndicatorRoundArmingPolicy {
             stableMovingSamples >= 2 &&
             movingCandidateSinceMs > 0L &&
             nowMs >= movingCandidateSinceMs &&
-            nowMs - movingCandidateSinceMs >= 400L
+            nowMs - movingCandidateSinceMs >= 200L
     }
 }

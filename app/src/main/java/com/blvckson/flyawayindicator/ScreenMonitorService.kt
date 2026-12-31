@@ -276,9 +276,19 @@ class ScreenMonitorService : Service() {
         textVerifier.inspect(frame)
         val state=detector.inspect(frame)
         val frameNowMs=SystemClock.elapsedRealtime()
+        val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
+        // A verified visual multiplier can arm a very short round between the normal
+        // 120ms metric ticks. Detect the transition first and force one fresh metric
+        // sample on that exact frame, so the arm-frame warning gate is not evaluated
+        // against stale movement/trend data on a later capture.
+        val glyphWasVerified=liveMultiplierGlyphDetector.isVerified(frameNowMs)
+        val visualMultiplierGlyphVerified=
+            liveMultiplierGlyphDetector.inspect(frame,planePresent,frameNowMs)
+        val glyphJustVerified=visualMultiplierGlyphVerified && !glyphWasVerified
         // Compare fixed-time reference frames, not adjacent capture frames. This keeps
         // visual-change magnitude and detector evaluation cadence stable at different FPS.
-        val indicatorMetricSample=lastFrame==null || frameNowMs-lastFrameAtMs>=120L
+        val indicatorMetricSample=lastFrame==null ||
+            frameNowMs-lastFrameAtMs>=120L || glyphJustVerified
         if(indicatorMetricSample){
             val elapsedMs=if(lastFrameAtMs>0L)
                 (frameNowMs-lastFrameAtMs).coerceAtLeast(1L).toDouble() else 200.0
@@ -298,8 +308,6 @@ class ScreenMonitorService : Service() {
         }
         val change=lastIndicatorChange
         val central=lastIndicatorCentral
-        val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
-        val visualMultiplierGlyphVerified=liveMultiplierGlyphDetector.inspect(frame,planePresent,frameNowMs)
         if(planePresent) missing=0 else missing++
 
         // Track aircraft movement on the same fixed-time cadence as visual change.

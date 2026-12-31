@@ -499,7 +499,7 @@ class ScreenMonitorService : Service() {
             // warning eligibility in the shortest completed rounds.
             if(nowMs-indicatorBaselineStartedAtMs<=450L){
                 indicatorBaseline.addLast(candidate)
-                indicatorBaselineScore=indicatorBaseline.average()
+                indicatorBaselineScore=IndicatorBaselinePolicy.median(indicatorBaseline)
             }
             val baselineReady=nowMs-indicatorBaselineStartedAtMs>=450L &&
                 indicatorBaseline.isNotEmpty()

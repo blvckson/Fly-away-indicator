@@ -766,6 +766,12 @@ class ScreenMonitorService : Service() {
                 )
                 val debugVisualLive = !endConfirmed && (debugTextLive || debugVisualMultiplierLive || debugMovingAircraftLive)
                 val debugTrend = changeTrend(indicatorChanges, frameNowMs)
+                val debugTrendHistory = indicatorChanges.filter { frameNowMs - it.first <= 2_200L }
+                val debugTrendHistorySpanMs = if (debugTrendHistory.size >= 2) {
+                    debugTrendHistory.last().first - debugTrendHistory.first().first
+                } else {
+                    0L
+                }
                 val debugCandidate = (debugTrend * 0.36 + central * 0.24 +
                     state.planeScore.coerceIn(0.0, 1.0) * 0.18 +
                     lastMove.coerceIn(0.0, 1.0) * 0.22).coerceIn(0.0, 1.0)
@@ -853,6 +859,8 @@ class ScreenMonitorService : Service() {
                         .putExtra("warningScoringActive", indicatorRoundActive)
                         .putExtra("warningPathReady", indicatorRoundActive && debugBaselineReady)
                         .putExtra("trendCheck", debugTrend >= 0.54)
+                        .putExtra("trendHistorySamples", debugTrendHistory.size)
+                        .putExtra("trendHistorySpanMs", debugTrendHistorySpanMs)
                         .putExtra("baselineRiseCheck", debugBaselineReady &&
                             debugCandidate - indicatorBaselineScore >= 0.015)
                         .putExtra("candidateScoreCheck", debugCandidate >= 0.18)

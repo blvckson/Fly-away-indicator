@@ -252,6 +252,8 @@ class AviatorVideoReplayActivity : Activity() {
                         "normalPathReady=${source.getBooleanExtra("normalPathReady", false)}",
                         "longPathReady=${source.getBooleanExtra("longPathReady", false)}",
                         "trendCheck=${source.getBooleanExtra("trendCheck", false)}",
+                        "trendHistorySamples=${source.getIntExtra("trendHistorySamples", 0)}",
+                        "trendHistorySpanMs=${source.getLongExtra("trendHistorySpanMs", 0L)}",
                         "baselineRiseCheck=${source.getBooleanExtra("baselineRiseCheck", false)}",
                         "candidateScoreCheck=${source.getBooleanExtra("candidateScoreCheck", false)}",
                         "smoothedScoreCheck=${source.getBooleanExtra("smoothedScoreCheck", false)}",

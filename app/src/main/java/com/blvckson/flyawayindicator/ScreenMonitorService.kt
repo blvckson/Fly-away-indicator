@@ -276,7 +276,7 @@ class ScreenMonitorService : Service() {
         val frameNowMs=SystemClock.elapsedRealtime()
         // Compare fixed-time reference frames, not adjacent capture frames. This keeps
         // visual-change magnitude and detector evaluation cadence stable at different FPS.
-        val indicatorMetricSample=lastFrame==null || frameNowMs-lastFrameAtMs>=180L
+        val indicatorMetricSample=lastFrame==null || frameNowMs-lastFrameAtMs>=120L
         if(indicatorMetricSample){
             val elapsedMs=if(lastFrameAtMs>0L)
                 (frameNowMs-lastFrameAtMs).coerceAtLeast(1L).toDouble() else 200.0
@@ -370,12 +370,26 @@ class ScreenMonitorService : Service() {
             // When OCR is temporarily unavailable, retain the stricter fallback:
             // a mature, continuous track of an actually moving aircraft plus chart scene.
             val landscapeLayout=w>h
-            val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
-            val movingAircraftLive=state.isLive &&
-                state.sceneScore>=0.16 &&
-                state.planeScore>=0.08 &&
-                state.multiplierVisualScore>=chartAppearanceFloor &&
-                state.planeMotionScore>=0.35
+            val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.015
+            // Portrait one-point-something rounds can finish before ML Kit returns
+            // its first OCR result. In that layout, a compact red aircraft track
+            // with repeated directional motion plus a live chart scene is the
+            // independent fallback; requiring the extra central appearance gate
+            // (0.07) suppressed valid low-multiplier rounds.
+            val movingAircraftLive = if (landscapeLayout) {
+                state.isLive &&
+                    state.sceneScore>=0.16 &&
+                    state.planeScore>=0.08 &&
+                    state.multiplierVisualScore>=chartAppearanceFloor &&
+                    state.planeMotionScore>=0.35
+            } else {
+                planePresent &&
+                    state.sceneScore>=0.28 &&
+                    state.planeScore>=0.35 &&
+                    state.multiplierVisualScore>=chartAppearanceFloor &&
+                    state.planeMotionScore>=0.20 &&
+                    lastMove>=0.035
+            }
             val visualLive=textLive || movingAircraftLive
 
             if(visualLive){
@@ -466,11 +480,11 @@ class ScreenMonitorService : Service() {
 
             // Collect a short, elapsed-time opening baseline. A full second delayed
             // warning eligibility in the shortest completed rounds.
-            if(nowMs-indicatorBaselineStartedAtMs<=650L){
+            if(nowMs-indicatorBaselineStartedAtMs<=450L){
                 indicatorBaseline.addLast(candidate)
                 indicatorBaselineScore=indicatorBaseline.average()
             }
-            val baselineReady=nowMs-indicatorBaselineStartedAtMs>=650L &&
+            val baselineReady=nowMs-indicatorBaselineStartedAtMs>=450L &&
                 indicatorBaseline.isNotEmpty()
             val aboveRoundBaseline=baselineReady &&
                 candidate>=max(0.18,indicatorBaselineScore*1.10) &&
@@ -689,7 +703,7 @@ class ScreenMonitorService : Service() {
                     state.planeScore.coerceIn(0.0, 1.0) * 0.18 +
                     lastMove.coerceIn(0.0, 1.0) * 0.22).coerceIn(0.0, 1.0)
                 val debugBaselineReady = indicatorBaselineStartedAtMs > 0L &&
-                    frameNowMs - indicatorBaselineStartedAtMs >= 650L &&
+                    frameNowMs - indicatorBaselineStartedAtMs >= 450L &&
                     indicatorBaseline.isNotEmpty()
                 val debugElapsed = if (indicatorRoundActive && indicatorRoundStartedAtMs > 0L) {
                     frameNowMs - indicatorRoundStartedAtMs

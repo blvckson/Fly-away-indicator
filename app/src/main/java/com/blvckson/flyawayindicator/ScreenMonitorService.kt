@@ -556,7 +556,10 @@ class ScreenMonitorService : Service() {
             val immediateFastShortRoundSignal =
                 PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
                     roundElapsedMs = roundElapsedMs,
+                    isPortrait = h > w,
                     glyphVerified = visualMultiplierGlyphVerified,
+                    planeXFraction = if (planePresent) state.planeX.toDouble() / w else Double.NaN,
+                    planeYFraction = if (planePresent) state.planeY.toDouble() / h else Double.NaN,
                     trend = indicatorTrend,
                     candidate = candidate,
                     central = central,
@@ -604,7 +607,7 @@ class ScreenMonitorService : Service() {
                 evidenceCount>=3 && pairedEvidence &&
                 lateFlightRegion && upRightEvidence) ||
                 lateFlightMultiSignal ||
-                strongShortRoundSignal || fastShortRoundSignal ||
+                strongShortRoundSignal ||
                 immediateFastShortRoundSignal || terminalMotionSurge
             diagnosticPreEvidence = preEvidence
 
@@ -624,7 +627,7 @@ class ScreenMonitorService : Service() {
                     nowMs=nowMs,
                     // Corroborated temporal paths retain the shorter 180ms hold.
                     // Ordinary evidence still requires the normal 350ms span.
-                    strongSignal=strongShortRoundSignal || fastShortRoundSignal || lateFlightMultiSignal
+                    strongSignal=strongShortRoundSignal || lateFlightMultiSignal
                 )){
                 indicatorPreDetected=true
             }

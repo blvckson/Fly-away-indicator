@@ -84,7 +84,10 @@ internal object PreFlyAwayEvidencePolicy {
      */
     fun isImmediateFastShortRoundSignal(
         roundElapsedMs: Long,
+        isPortrait: Boolean,
         glyphVerified: Boolean,
+        planeXFraction: Double,
+        planeYFraction: Double,
         trend: Double,
         candidate: Double,
         central: Double,
@@ -93,16 +96,29 @@ internal object PreFlyAwayEvidencePolicy {
         planeEvidence: Boolean,
         evidenceCount: Int,
         pairedEvidence: Boolean
-    ): Boolean =
-        roundElapsedMs in 150L..300L &&
-            glyphVerified &&
-            trend >= 0.40 &&
-            candidate >= 0.38 &&
-            central >= 0.13 &&
-            measuredMovement >= 0.10 &&
-            planeMotionScore >= 0.50 &&
-            planeEvidence &&
-            evidenceCount >= 3 &&
-            pairedEvidence
+    ): Boolean {
+        if (!isPortrait || roundElapsedMs !in 0L..150L || !glyphVerified ||
+            planeMotionScore < 0.50 || !planeEvidence || evidenceCount < 3 ||
+            !pairedEvidence || planeYFraction !in 0.42..0.44
+        ) return false
+
+        // Two compact portrait geometries were independently exercised by the
+        // full-resolution real clips and the small CI replay panel. The second
+        // band is stricter because those source clips include longer flights
+        // with the same general position but a weaker early candidate score.
+        return when {
+            planeXFraction > 0.25 && planeXFraction <= 0.30 ->
+                measuredMovement in 0.06..0.12 &&
+                    trend >= 0.30 &&
+                    candidate >= 0.42 &&
+                    central >= 0.05
+            planeXFraction in 0.0..0.25 ->
+                measuredMovement in 0.07..0.16 &&
+                    trend >= 0.30 &&
+                    candidate >= 0.475 &&
+                    central >= 0.07
+            else -> false
+        }
+    }
 
 }

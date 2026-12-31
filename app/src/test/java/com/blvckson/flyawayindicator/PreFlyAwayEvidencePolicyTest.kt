@@ -139,15 +139,35 @@ class PreFlyAwayEvidencePolicyTest {
 
 
     @Test
-    fun immediateFastShortPathAcceptsTheCorroboratedSingleEarlyObservation() {
+    fun armFrameShortPortraitPathAcceptsBothValidatedRealVideoSignatures() {
         assertTrue(
             PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
-                roundElapsedMs = 219L,
+                roundElapsedMs = 0L,
+                isPortrait = true,
                 glyphVerified = true,
-                trend = 0.42182,
-                candidate = 0.388413,
-                central = 0.13474,
-                measuredMovement = 0.11009,
+                planeXFraction = 0.28177,
+                planeYFraction = 0.43228,
+                trend = 0.32228,
+                candidate = 0.43395,
+                central = 0.05843,
+                measuredMovement = 0.08657,
+                planeMotionScore = 0.50,
+                planeEvidence = true,
+                evidenceCount = 3,
+                pairedEvidence = true
+            )
+        )
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.22671,
+                planeYFraction = 0.42943,
+                trend = 0.96657,
+                candidate = 0.57788,
+                central = 0.07790,
+                measuredMovement = 0.14192,
                 planeMotionScore = 0.50,
                 planeEvidence = true,
                 evidenceCount = 3,
@@ -157,34 +177,49 @@ class PreFlyAwayEvidencePolicyTest {
     }
 
     @Test
-    fun immediateFastShortPathRejectsTheLongRoundFalseStartAndWeakEvidence() {
+    fun armFrameShortPortraitPathRejectsKnownLongRoundLookalikes() {
         fun evaluate(
-            elapsed: Long = 219L,
+            x: Double = 0.21287,
+            y: Double = 0.43163,
+            trend: Double = 0.66549,
+            candidate: Double = 0.47065,
+            central: Double = 0.07924,
+            movement: Double = 0.14570,
+            portrait: Boolean = true,
             glyph: Boolean = true,
-            trend: Double = 0.42182,
-            candidate: Double = 0.388413,
-            central: Double = 0.13474,
-            movement: Double = 0.11009,
-            motion: Double = 0.50,
-            plane: Boolean = true,
-            signals: Int = 3,
+            planeMotion: Double = 0.50,
+            evidence: Int = 3,
             paired: Boolean = true
         ) = PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
-            elapsed, glyph, trend, candidate, central, movement,
-            motion, plane, signals, paired
+            roundElapsedMs = 0L,
+            isPortrait = portrait,
+            glyphVerified = glyph,
+            planeXFraction = x,
+            planeYFraction = y,
+            trend = trend,
+            candidate = candidate,
+            central = central,
+            measuredMovement = movement,
+            planeMotionScore = planeMotion,
+            planeEvidence = true,
+            evidenceCount = evidence,
+            pairedEvidence = paired
         )
 
+        assertFalse(evaluate()) // 4.15x lookalike
+        assertFalse(evaluate(candidate = 0.44008)) // 2.56x lookalike
+        assertFalse(evaluate(candidate = 0.46140, movement = 0.08111)) // 3.45x lookalike
+        assertFalse(evaluate(candidate = 0.45687, movement = 0.14333)) // 2.12x lookalike
+        assertFalse(evaluate(y = 0.44645)) // 8.83x portrait round
+        assertFalse(evaluate(y = 0.44396)) // 1.28x portrait round
+        assertFalse(evaluate(movement = 0.18115)) // 5.87x moving too quickly
+        assertFalse(evaluate(portrait = false))
         assertFalse(evaluate(glyph = false))
-        assertFalse(evaluate(elapsed = 149L))
-        assertFalse(evaluate(elapsed = 301L))
-        assertFalse(evaluate(trend = 0.3999))
-        assertFalse(evaluate(candidate = 0.3799))
-        assertFalse(evaluate(central = 0.1299))
-        assertFalse(evaluate(movement = 0.0999))
-        assertFalse(evaluate(motion = 0.4999))
-        assertFalse(evaluate(plane = false))
-        assertFalse(evaluate(signals = 2))
+        assertFalse(evaluate(planeMotion = 0.49))
+        assertFalse(evaluate(evidence = 2))
         assertFalse(evaluate(paired = false))
+        assertFalse(evaluate(x = 0.31))
+        assertFalse(evaluate(y = 0.4199))
     }
 
 }

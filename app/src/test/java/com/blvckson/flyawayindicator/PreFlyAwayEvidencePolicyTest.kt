@@ -204,7 +204,7 @@ class PreFlyAwayEvidencePolicyTest {
                 planeXFraction = 0.29092,
                 planeYFraction = 0.43202,
                 trend = 0.40530,
-                candidate = 0.4149,
+                candidate = 0.3799,
                 central = 0.28005,
                 measuredMovement = 0.10385,
                 planeMotionScore = 0.75,
@@ -254,6 +254,50 @@ class PreFlyAwayEvidencePolicyTest {
         assertFalse(evaluate(0L, 0.28177, 0.43228, 0.36632, 0.381884, 0.23439, 0.0499, 0.50))
         assertFalse(evaluate(0L, 0.28177, 0.43228, 0.36632, 0.381884, 0.23439, 0.2001, 0.50))
         assertFalse(evaluate(151L, 0.28177, 0.43228, 0.36632, 0.381884, 0.23439, 0.06253, 0.50))
+    }
+
+    @Test
+    fun acceptsVerifiedFirstFrameWithExplicitChartAndAircraftCorroboration() {
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.28177,
+                planeYFraction = 0.43228,
+                trend = 0.36632,
+                candidate = 0.381884,
+                central = 0.23439,
+                measuredMovement = 0.06253,
+                planeMotionScore = 0.50,
+                planeEvidence = true,
+                evidenceCount = 2,
+                pairedEvidence = false,
+                planeChartCorroboration = true
+            )
+        )
+    }
+
+    @Test
+    fun rejectsTwoSignalFirstFrameWithoutExplicitChartAircraftPair() {
+        assertFalse(
+            PreFlyAwayEvidencePolicy.isImmediateFastShortRoundSignal(
+                roundElapsedMs = 0L,
+                isPortrait = true,
+                glyphVerified = true,
+                planeXFraction = 0.28177,
+                planeYFraction = 0.43228,
+                trend = 0.36632,
+                candidate = 0.381884,
+                central = 0.23439,
+                measuredMovement = 0.06253,
+                planeMotionScore = 0.50,
+                planeEvidence = true,
+                evidenceCount = 2,
+                pairedEvidence = false,
+                planeChartCorroboration = false
+            )
+        )
     }
 
     @Test

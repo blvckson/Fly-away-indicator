@@ -95,11 +95,19 @@ internal object PreFlyAwayEvidencePolicy {
         planeMotionScore: Double,
         planeEvidence: Boolean,
         evidenceCount: Int,
-        pairedEvidence: Boolean
+        pairedEvidence: Boolean,
+        planeChartCorroboration: Boolean = false
     ): Boolean {
+        // Normal early warnings require three independent signals and a paired
+        // relationship. A verified chart multiplier plus a tracked aircraft can
+        // provide an equally independent two-signal anchor on the first captured
+        // frame, where the movement/trend windows may not yet have accumulated.
+        val corroboratedEvidence =
+            (evidenceCount >= 3 && pairedEvidence) ||
+                (evidenceCount >= 2 && planeChartCorroboration)
         if (!isPortrait || roundElapsedMs !in 0L..150L || !glyphVerified ||
-            planeMotionScore < 0.50 || !planeEvidence || evidenceCount < 3 ||
-            !pairedEvidence || planeYFraction !in 0.42..0.44
+            planeMotionScore < 0.50 || !planeEvidence || !corroboratedEvidence ||
+            planeYFraction !in 0.42..0.44
         ) return false
 
         // Two compact portrait geometries were independently exercised by the

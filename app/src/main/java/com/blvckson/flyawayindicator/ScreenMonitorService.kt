@@ -575,7 +575,9 @@ class ScreenMonitorService : Service() {
                     planeMotionScore = state.planeMotionScore,
                     planeEvidence = planeEvidence,
                     evidenceCount = evidenceCount,
-                    pairedEvidence = pairedEvidence
+                    pairedEvidence = pairedEvidence,
+                    planeChartCorroboration = planeEvidence &&
+                        visualEvidence && indicatorTrend >= 0.30
                 )
             diagnosticImmediateFastShortRoundSignal = immediateFastShortRoundSignal
 

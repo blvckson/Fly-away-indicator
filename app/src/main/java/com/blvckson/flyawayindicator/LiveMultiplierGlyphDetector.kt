@@ -155,8 +155,8 @@ internal class LiveMultiplierGlyphTracker(
     private val maximumGapMs: Long = 650L,
     private val verificationLeaseMs: Long = 650L
 ) {
-    private var firstCandidateAtMs = 0L
-    private var lastCandidateAtMs = 0L
+    private var firstCandidateAtMs = Long.MIN_VALUE
+    private var lastCandidateAtMs = Long.MIN_VALUE
     private var candidateSamples = 0
     private var verifiedUntilMs = 0L
     private var lastObservedAtMs = Long.MIN_VALUE
@@ -174,7 +174,7 @@ internal class LiveMultiplierGlyphTracker(
         lastObservedAtMs = nowMs
 
         if (!candidate || !planePresent) {
-            if (lastCandidateAtMs > 0L && nowMs - lastCandidateAtMs > maximumGapMs) {
+            if (lastCandidateAtMs != Long.MIN_VALUE && nowMs - lastCandidateAtMs > maximumGapMs) {
                 clearCandidateSequence()
             }
             if (nowMs > verifiedUntilMs) {
@@ -184,7 +184,7 @@ internal class LiveMultiplierGlyphTracker(
             return nowMs <= verifiedUntilMs
         }
 
-        if (lastCandidateAtMs == 0L || nowMs - lastCandidateAtMs > maximumGapMs) {
+        if (lastCandidateAtMs == Long.MIN_VALUE || nowMs - lastCandidateAtMs > maximumGapMs) {
             firstCandidateAtMs = nowMs
             candidateSamples = 1
         } else if (nowMs > lastCandidateAtMs) {
@@ -200,7 +200,7 @@ internal class LiveMultiplierGlyphTracker(
         return nowMs <= verifiedUntilMs
     }
 
-    fun isVerified(nowMs: Long): Boolean = nowMs >= 0L && nowMs <= verifiedUntilMs
+    fun isVerified(nowMs: Long): Boolean = verifiedUntilMs > 0L && nowMs >= 0L && nowMs <= verifiedUntilMs
 
     fun reset() {
         clearCandidateSequence()
@@ -209,8 +209,8 @@ internal class LiveMultiplierGlyphTracker(
     }
 
     private fun clearCandidateSequence() {
-        firstCandidateAtMs = 0L
-        lastCandidateAtMs = 0L
+        firstCandidateAtMs = Long.MIN_VALUE
+        lastCandidateAtMs = Long.MIN_VALUE
         candidateSamples = 0
     }
 }

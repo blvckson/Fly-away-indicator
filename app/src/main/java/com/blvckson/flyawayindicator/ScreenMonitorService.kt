@@ -389,20 +389,17 @@ class ScreenMonitorService : Service() {
             // with repeated directional motion plus a live chart scene is the
             // independent fallback; requiring the extra central appearance gate
             // (0.07) suppressed valid low-multiplier rounds.
-            val movingAircraftLive = if (landscapeLayout) {
-                state.isLive &&
-                    state.sceneScore>=0.16 &&
-                    state.planeScore>=0.08 &&
-                    state.multiplierVisualScore>=chartAppearanceFloor &&
-                    state.planeMotionScore>=0.35
-            } else {
-                planePresent &&
-                    state.sceneScore>=0.28 &&
-                    state.planeScore>=0.35 &&
-                    state.multiplierVisualScore>=chartAppearanceFloor &&
-                    state.planeMotionScore>=0.20 &&
-                    lastMove>=0.035
-            }
+            val movingAircraftLive = IndicatorMovingAircraftPolicy.isCandidate(
+                isLandscape=landscapeLayout,
+                planePresent=planePresent,
+                detectorLive=state.isLive,
+                sceneScore=state.sceneScore,
+                planeScore=state.planeScore,
+                multiplierVisualScore=state.multiplierVisualScore,
+                planeMotionScore=state.planeMotionScore,
+                measuredMovement=lastMove,
+                chartAppearanceFloor=chartAppearanceFloor
+            )
             val visualLive=textLive || movingAircraftLive
 
             if(visualLive){

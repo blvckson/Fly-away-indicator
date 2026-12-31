@@ -387,8 +387,7 @@ class ScreenMonitorService : Service() {
             val textLive=ocrLive || visualMultiplierLive
             // Restore the established aircraft-only fallback: the scene detector
             // must confirm a mature continuous track, not merely a red component.
-            val landscapeLayout=w>h
-            val chartAppearanceFloor=if(landscapeLayout) 0.008 else 0.07
+            val chartAppearanceFloor=if(w>h) 0.008 else 0.07
             val movingAircraftLive=IndicatorMovingAircraftPolicy.isCandidate(
                 detectorLive=state.isLive,
                 sceneScore=state.sceneScore,

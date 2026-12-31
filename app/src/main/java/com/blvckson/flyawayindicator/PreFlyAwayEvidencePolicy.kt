@@ -124,7 +124,7 @@ internal object PreFlyAwayEvidencePolicy {
                         central >= 0.05
                 val earlyTwoSignalPath =
                     evidenceCount >= 2 && planeChartCorroboration &&
-                        measuredMovement in 0.025..<0.05 &&
+                        measuredMovement in 0.025..0.20 &&
                         trend >= 0.34 &&
                         candidate >= 0.35 &&
                         central >= 0.17

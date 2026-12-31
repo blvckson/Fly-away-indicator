@@ -43,6 +43,7 @@ class ScreenMonitorService : Service() {
     private var recorder:RoundVideoRecorder?=null
     private val detector=LiveScreenDetector()
     private val textVerifier=AviatorTextVerifier()
+    private val liveMultiplierGlyphDetector=LiveMultiplierGlyphDetector()
     private val videoAnalyser=VideoRoundAnalyser()
     private lateinit var analysisThread:HandlerThread
     private lateinit var analysisHandler:Handler
@@ -190,6 +191,7 @@ class ScreenMonitorService : Service() {
     private fun resetForDebugReplayFixture(){
         val nowMs=SystemClock.elapsedRealtime()
         detector.notifyRoundEnded()
+        liveMultiplierGlyphDetector.reset()
         textVerifier.reset()
         recentChanges.clear()
         indicatorChanges.clear()
@@ -297,6 +299,7 @@ class ScreenMonitorService : Service() {
         val change=lastIndicatorChange
         val central=lastIndicatorCentral
         val planePresent = !state.planeX.isNaN() && !state.planeY.isNaN()
+        val visualMultiplierLive=liveMultiplierGlyphDetector.inspect(frame,planePresent,frameNowMs)
         if(planePresent) missing=0 else missing++
 
         // Track aircraft movement on the same fixed-time cadence as visual change.
@@ -331,6 +334,7 @@ class ScreenMonitorService : Service() {
             // This is a round notification, not a monitor shutdown. Keep the
             // detector session activated and clear only round-scoped tracking.
             if(!indicatorEndLatched) detector.notifyRoundEnded()
+            liveMultiplierGlyphDetector.reset()
             indicatorRoundActive=false
             indicatorRoundArmSource="none"
             indicatorLiveHits=0
@@ -372,7 +376,10 @@ class ScreenMonitorService : Service() {
             // text line in the active chart region. Do not gate that independent OCR
             // confirmation again on the red-plane/scene detector: those are the exact
             // signals that can be absent in very short rounds and in some layouts.
-            val textLive=textVerifier.isVerified()
+            val ocrLive=textVerifier.isVerified()
+            // Large white multiplier glyphs provide a low-latency identity anchor
+            // when ML Kit OCR is still processing its previous asynchronous frame.
+            val textLive=ocrLive || visualMultiplierLive
             // When OCR is temporarily unavailable, retain the stricter fallback:
             // a mature, continuous track of an actually moving aircraft plus chart scene.
             val landscapeLayout=w>h
@@ -415,7 +422,11 @@ class ScreenMonitorService : Service() {
                 if(!indicatorRoundActive && shouldArmRound){
                     detector.notifyRoundStarted()
                     indicatorMonitoringActive=true
-                    indicatorRoundArmSource=if(textLive) "ocr_chart_multiplier" else "tracked_aircraft"
+                    indicatorRoundArmSource=when {
+                        ocrLive -> "ocr_chart_multiplier"
+                        visualMultiplierLive -> "visual_multiplier_glyph"
+                        else -> "tracked_aircraft"
+                    }
                     // A new round receives a fresh, time-normalized baseline.
                     indicatorRoundActive=true
                     indicatorRoundStartedAtMs=nowMs
@@ -607,6 +618,7 @@ class ScreenMonitorService : Service() {
                 indicatorRoundStartedAtMs=0L
                 indicatorBaselineStartedAtMs=0L
                 indicatorPreEvidenceContinuity.reset()
+                liveMultiplierGlyphDetector.reset()
                 indicatorPreScore=0.0
                 indicatorPreDetected=false
                 indicatorFrames=0
@@ -704,6 +716,7 @@ class ScreenMonitorService : Service() {
                 // previously reported the short-portrait path as inactive even when
                 // the production detector had already armed the round.
                 val debugTextLive = textVerifier.isVerified()
+                val debugVisualMultiplierLive = liveMultiplierGlyphDetector.isVerified(frameNowMs)
                 val debugMovingAircraftLive = if (debugLandscapeLayout) {
                     state.isLive &&
                         state.sceneScore >= 0.16 &&
@@ -718,7 +731,7 @@ class ScreenMonitorService : Service() {
                         state.planeMotionScore >= 0.20 &&
                         lastMove >= 0.035
                 }
-                val debugVisualLive = !endConfirmed && (debugTextLive || debugMovingAircraftLive)
+                val debugVisualLive = !endConfirmed && (debugTextLive || debugVisualMultiplierLive || debugMovingAircraftLive)
                 val debugTrend = changeTrend(indicatorChanges, frameNowMs)
                 val debugCandidate = (debugTrend * 0.36 + central * 0.24 +
                     state.planeScore.coerceIn(0.0, 1.0) * 0.18 +
@@ -767,8 +780,10 @@ class ScreenMonitorService : Service() {
                             ((frameNowMs - it) / 180L).toInt()
                         } ?: 0)
                         .putExtra("liveConfidence", state.sceneScore)
-                        .putExtra("identityConfirmed", textVerifier.isVerified())
+                        .putExtra("identityConfirmed", debugTextLive || debugVisualMultiplierLive)
                         .putExtra("ocrLiveCandidate", debugTextLive)
+                        .putExtra("visualMultiplierCandidate", liveMultiplierGlyphDetector.lastRawCandidate)
+                        .putExtra("visualMultiplierConfirmed", debugVisualMultiplierLive)
                         .putExtra("movingAircraftLiveCandidate", debugMovingAircraftLive)
                         .putExtra("roundArmSource", indicatorRoundArmSource)
                         .putExtra("planeScore", state.planeScore)
@@ -1192,6 +1207,7 @@ class ScreenMonitorService : Service() {
     override fun onDestroy(){
         try{finishRound()}catch(_:Throwable){}
         detector.stopMonitoring()
+        liveMultiplierGlyphDetector.reset()
         indicatorMonitoringActive=false
         reader?.close();reader=null;projection?.stop();projection=null
         recorder?.release();recorder=null

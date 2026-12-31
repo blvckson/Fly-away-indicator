@@ -592,7 +592,7 @@ class RealAviatorVideoReplayTest {
                     markerUncertaintyMs = 100L,
                     markerSource = "first visible FLEW AWAY frame at 2.6s, sequentially verified at 5fps (±100ms); corrected from stale 3.0s annotation; diagnostic",
                     diagnosticOnly = true,
-                    requireLiveIdentification = false
+                    requireLiveIdentification = true
                 )
             )
         }

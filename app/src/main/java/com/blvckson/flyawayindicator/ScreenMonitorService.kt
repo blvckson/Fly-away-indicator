@@ -346,6 +346,12 @@ class ScreenMonitorService : Service() {
             indicatorRoundHadActivity=false
             indicatorBaseline.clear()
             indicatorChanges.clear()
+            lastMove=0.0
+            lastPlaneX=Float.NaN
+            lastPlaneY=Float.NaN
+            lastPlaneDx=0f
+            lastPlaneDy=0f
+            lastPlaneObservedAtMs=0L
             if(!indicatorEndLatched){
                 indicatorEndCooldownUntil=nowMs+350L
                 indicatorEndLatched=true
@@ -423,13 +429,10 @@ class ScreenMonitorService : Service() {
                     indicatorBaselineScore=0.0
                     indicatorRoundHadActivity=false
                     indicatorBaseline.clear()
-                    indicatorChanges.clear()
-                    lastMove=0.0
-                    lastPlaneX=Float.NaN
-                    lastPlaneY=Float.NaN
-                    lastPlaneDx=0f
-                    lastPlaneDy=0f
-                    lastPlaneObservedAtMs=0L
+                    // Keep the initial aircraft/visual trajectory that proved this
+                    // was a live round. Resetting it at arming delays short-round
+                    // evidence by another full tracking interval.
+                    // Prior-round trajectory is cleared at the end notification.
                 }
             }else{
                 indicatorLiveHits=0
@@ -611,6 +614,12 @@ class ScreenMonitorService : Service() {
                 indicatorRoundHadActivity=false
                 indicatorBaseline.clear()
                 indicatorChanges.clear()
+                lastMove=0.0
+                lastPlaneX=Float.NaN
+                lastPlaneY=Float.NaN
+                lastPlaneDx=0f
+                lastPlaneDy=0f
+                lastPlaneObservedAtMs=0L
                 publish(
                     if(indicatorMonitoringActive) "MONITORING — GREEN" else "WAITING FOR NEXT ROUND",
                     false,
@@ -689,14 +698,26 @@ class ScreenMonitorService : Service() {
             // never emitted this event, leaving every replay report with zero samples.
             // Keep this instrumentation debug-only so production capture is unaffected.
             if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-                val debugChartFloor = if (w > h) 0.008 else 0.07
-                // Keep telemetry aligned with the production OCR-first arming policy.
+                val debugLandscapeLayout = w > h
+                val debugChartFloor = if (debugLandscapeLayout) 0.008 else 0.015
+                // Mirror the exact production arming predicate. Stale debug gates
+                // previously reported the short-portrait path as inactive even when
+                // the production detector had already armed the round.
                 val debugTextLive = textVerifier.isVerified()
-                val debugMovingAircraftLive = state.isLive &&
-                    state.sceneScore >= 0.16 &&
-                    state.planeScore >= 0.08 &&
-                    state.multiplierVisualScore >= debugChartFloor &&
-                    state.planeMotionScore >= 0.35
+                val debugMovingAircraftLive = if (debugLandscapeLayout) {
+                    state.isLive &&
+                        state.sceneScore >= 0.16 &&
+                        state.planeScore >= 0.08 &&
+                        state.multiplierVisualScore >= debugChartFloor &&
+                        state.planeMotionScore >= 0.35
+                } else {
+                    planePresent &&
+                        state.sceneScore >= 0.28 &&
+                        state.planeScore >= 0.35 &&
+                        state.multiplierVisualScore >= debugChartFloor &&
+                        state.planeMotionScore >= 0.20 &&
+                        lastMove >= 0.035
+                }
                 val debugVisualLive = !endConfirmed && (debugTextLive || debugMovingAircraftLive)
                 val debugTrend = changeTrend(indicatorChanges, frameNowMs)
                 val debugCandidate = (debugTrend * 0.36 + central * 0.24 +
@@ -754,6 +775,10 @@ class ScreenMonitorService : Service() {
                         .putExtra("sceneScore", state.sceneScore)
                         .putExtra("multiplierVisualScore", state.multiplierVisualScore)
                         .putExtra("roundActive", indicatorRoundActive)
+                        .putExtra("monitoringActive", indicatorMonitoringActive)
+                        .putExtra("monitoringActivationCount", detector.activationCountForTest)
+                        .putExtra("roundStartNotificationCount", detector.roundStartCountForTest)
+                        .putExtra("roundEndNotificationCount", detector.roundEndCountForTest)
                         .putExtra("indicatorFrames", indicatorFrames)
                         .putExtra("baselineSamples", indicatorBaseline.size)
                         .putExtra("flightProgress", if (planePresent) state.planeX.toDouble() / w else 0.0)

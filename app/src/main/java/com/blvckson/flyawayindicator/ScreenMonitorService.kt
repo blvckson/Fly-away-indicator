@@ -476,6 +476,7 @@ class ScreenMonitorService : Service() {
         var diagnosticPreEvidence = false
         var diagnosticStrongVisualSurge = false
         var diagnosticLateFlightMultiSignal = false
+        var diagnosticLateFlightTrendContinuation = false
         var diagnosticStrongShortRoundSignal = false
         var diagnosticFastShortRoundSignal = false
         var diagnosticImmediateFastShortRoundSignal = false
@@ -616,11 +617,27 @@ class ScreenMonitorService : Service() {
                 pairedEvidence = pairedEvidence
             )
             diagnosticLateFlightMultiSignal = lateFlightMultiSignal
+            val lateFlightTrendContinuation =
+                PreFlyAwayEvidencePolicy.isLateFlightTrendContinuationSignal(
+                    lateFlightRegion = lateFlightRegion,
+                    roundElapsedMs = roundElapsedMs,
+                    trend = indicatorTrend,
+                    candidate = candidate,
+                    baselineScore = indicatorBaselineScore,
+                    baselineRise = baselineRise,
+                    smoothedPreScore = indicatorPreScore,
+                    planeEvidence = planeEvidence,
+                    movementEvidence = movementEvidence,
+                    evidenceCount = evidenceCount,
+                    pairedEvidence = pairedEvidence
+                )
+            diagnosticLateFlightTrendContinuation = lateFlightTrendContinuation
             val preEvidence=(strongVisualSurge &&
                 indicatorPreScore>=0.26 &&
                 evidenceCount>=3 && pairedEvidence &&
                 lateFlightRegion && upRightEvidence) ||
                 lateFlightMultiSignal ||
+                lateFlightTrendContinuation ||
                 strongShortRoundSignal ||
                 immediateFastShortRoundSignal || terminalMotionSurge
             diagnosticPreEvidence = preEvidence
@@ -641,7 +658,8 @@ class ScreenMonitorService : Service() {
                     nowMs=nowMs,
                     // Corroborated temporal paths retain the shorter 180ms hold.
                     // Ordinary evidence still requires the normal 350ms span.
-                    strongSignal=strongShortRoundSignal || lateFlightMultiSignal
+                    strongSignal=strongShortRoundSignal || lateFlightMultiSignal ||
+                        lateFlightTrendContinuation
                 )){
                 indicatorPreDetected=true
             }
@@ -851,6 +869,7 @@ class ScreenMonitorService : Service() {
                         .putExtra("warningLatched", indicatorPreDetected)
                         .putExtra("strongVisualSurge", diagnosticStrongVisualSurge)
                         .putExtra("lateFlightMultiSignal", diagnosticLateFlightMultiSignal)
+                        .putExtra("lateFlightTrendContinuation", diagnosticLateFlightTrendContinuation)
                         .putExtra("strongShortRoundSignal", diagnosticStrongShortRoundSignal)
                         .putExtra("fastShortRoundSignal", diagnosticFastShortRoundSignal)
                         .putExtra("immediateFastShortRoundSignal", diagnosticImmediateFastShortRoundSignal)

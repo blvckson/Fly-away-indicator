@@ -449,4 +449,58 @@ class PreFlyAwayEvidencePolicyTest {
         assertFalse(evaluate(y = 0.4199))
     }
 
+    @Test
+    fun acceptsObservedLongRoundWhenTheOpeningBaselineWasAlreadyElevated() {
+        // Android 8.1 replay B_R01_12p75x_smoke: at 8.287s of video,
+        // trend=0.62592, candidate=0.45410, baseline=0.47827,
+        // smoothed pre-score≈0.415, and all four independent signal groups agree.
+        assertTrue(
+            PreFlyAwayEvidencePolicy.isLateFlightTrendContinuationSignal(
+                lateFlightRegion = true,
+                roundElapsedMs = 6_203L,
+                trend = 0.62592,
+                candidate = 0.454104,
+                baselineScore = 0.478267,
+                baselineRise = -0.024162,
+                smoothedPreScore = 0.415,
+                planeEvidence = true,
+                movementEvidence = true,
+                evidenceCount = 4,
+                pairedEvidence = true
+            )
+        )
+    }
+
+    @Test
+    fun lateFlightTrendContinuationRejectsWeakOrUncorroboratedEvidence() {
+        fun evaluate(
+            lateFlightRegion: Boolean = true,
+            elapsed: Long = 6_203L,
+            trend: Double = 0.62592,
+            candidate: Double = 0.454104,
+            baseline: Double = 0.478267,
+            rise: Double = -0.024162,
+            smoothed: Double = 0.415,
+            plane: Boolean = true,
+            movement: Boolean = true,
+            signals: Int = 4,
+            paired: Boolean = true
+        ) = PreFlyAwayEvidencePolicy.isLateFlightTrendContinuationSignal(
+            lateFlightRegion, elapsed, trend, candidate, baseline, rise,
+            smoothed, plane, movement, signals, paired
+        )
+
+        assertFalse(evaluate(lateFlightRegion = false))
+        assertFalse(evaluate(elapsed = PreFlyAwayEvidencePolicy.MIN_ROUND_ELAPSED_MS - 1))
+        assertFalse(evaluate(trend = 0.5999))
+        assertFalse(evaluate(candidate = 0.4303))
+        assertFalse(evaluate(baseline = 0.50, candidate = 0.4499))
+        assertFalse(evaluate(rise = -0.0501))
+        assertFalse(evaluate(smoothed = 0.2599))
+        assertFalse(evaluate(plane = false))
+        assertFalse(evaluate(movement = false))
+        assertFalse(evaluate(signals = 2))
+        assertFalse(evaluate(paired = false))
+    }
+
 }

@@ -46,6 +46,39 @@ internal object PreFlyAwayEvidencePolicy {
             pairedEvidence
     }
     /**
+     * Continuation path for a late aircraft track when the opening baseline was
+     * captured after the visual signal had already risen. The baseline is not
+     * discarded: the score must remain close to it, while a strong trend and
+     * independent plane/movement evidence corroborate a terminal-flight change.
+     *
+     * Thresholds are intentionally narrow and this path still requires the
+     * normal multi-sample confirmation lease before RED can latch.
+     */
+    fun isLateFlightTrendContinuationSignal(
+        lateFlightRegion: Boolean,
+        roundElapsedMs: Long,
+        trend: Double,
+        candidate: Double,
+        baselineScore: Double,
+        baselineRise: Double,
+        smoothedPreScore: Double,
+        planeEvidence: Boolean,
+        movementEvidence: Boolean,
+        evidenceCount: Int,
+        pairedEvidence: Boolean
+    ): Boolean =
+        lateFlightRegion &&
+            roundElapsedMs >= MIN_ROUND_ELAPSED_MS &&
+            trend >= 0.60 &&
+            candidate >= maxOf(0.42, baselineScore * 0.90) &&
+            baselineRise >= -0.05 &&
+            smoothedPreScore >= 0.26 &&
+            planeEvidence &&
+            movementEvidence &&
+            evidenceCount >= 3 &&
+            pairedEvidence
+
+    /**
      * Very short completed flights can end before the aircraft reaches the
      * upper-right region used by the normal and late-flight paths. This path
      * is deliberately confined to the first 700ms after a verified round arm
